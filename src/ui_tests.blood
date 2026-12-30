@@ -186,3 +186,78 @@ test "sound stays finite and within range" {
         for x in out { assert x > -1.5 && x < 1.5 }
     }
 }
+
+test "a finger that starts a pan does not carry out the armed command" {
+    let a = playing()
+    a.lessons = false
+    a.mode = M_POWER
+    a.input(E_DOWN, 320, 150, 0, 4)
+    assert a.mode == M_POWER
+    a.input(E_BLUR, 0, 0, 0, 4)
+    a.input(E_UP, 320, 150, 0, 4)
+    assert a.mode == M_POWER
+    a.mode = M_ATTACK
+    a.sel = [a.w.spawn(1, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 3.0)]
+    // A long press on the panel keeps the command armed.
+    a.input(E_RIGHT, 460, 330, 0, 4)
+    assert a.mode == M_ATTACK
+    a.input(E_DOWN, 320, 150, 0, 4)
+    a.input(E_UP, 320, 150, 0, 4)
+    assert a.mode == M_NONE
+    assert a.w.ents[(a.sel[0] % 1024).to_u64()].order == sim.O_AMOVE
+}
+
+test "an attack order on the minimap leaves the view alone" {
+    let a = playing()
+    a.sel = [a.w.spawn(1, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 3.0)]
+    a.frame(16.0)
+    let x = a.cam_x
+    a.key(65)
+    a.input(E_DOWN, MAP_X + 80, MAP_Y + 40, 0, 0)
+    a.frame(16.0)
+    a.frame(16.0)
+    assert a.cam_x == x
+    a.input(E_UP, MAP_X + 80, MAP_Y + 40, 0, 0)
+    a.input(E_DOWN, MAP_X + 80, MAP_Y + 40, 0, 0)
+    a.frame(16.0)
+    assert a.cam_x != x
+}
+
+test "M mutes and brings the old volume back" {
+    let a = ready()
+    a.music = 3
+    a.sound = 0
+    a.key(77)
+    assert a.muted
+    a.key(77)
+    assert !a.muted && a.music == 3 && a.sound == 0
+}
+
+test "loaded workers without a main building report as idle" {
+    let a = playing()
+    for i in 0..a.w.ents.len() {
+        if !a.w.ents[i].live || a.w.ents[i].owner != 0 { continue }
+        if a.w.ents[i].kind == 14 { a.w.kill(i) } else { a.w.ents[i].cargo = 8; a.w.ents[i].order = sim.O_RETURN }
+    }
+    let _ = a.w.erect(15, 0, a.w.players[0].home_x.to_i32(), a.w.players[0].home_y.to_i32(), true)
+    a.w.step()
+    a.w.step()
+    for e in a.w.ents { if e.live && e.owner == 0 && e.kind == 0 { assert e.order == sim.O_IDLE } }
+}
+
+test "a rally point sends new workers there, without one they go mining" {
+    let a = playing()
+    let hx = a.w.players[0].home_x
+    let hy = a.w.players[0].home_y
+    let hq: u64 = 0
+    for i in 0..a.w.ents.len() { if a.w.ents[i].live && a.w.ents[i].owner == 0 && a.w.ents[i].kind == 14 { hq = i } }
+    a.w.deliver(hq, 0)
+    let first: i32 = -1
+    for e in a.w.ents { if e.live && e.owner == 0 && e.kind == 0 { first = e.order } }
+    assert first == sim.O_GATHER
+    a.w.set_rally(a.w.ref_of(hq), hx + 3.0, hy)
+    a.w.deliver(hq, 0)
+    let near = 0i32
+    for e in a.w.ents { if e.live && e.owner == 0 && e.kind == 0 && e.order == sim.O_MOVE { near += 1 } }
+    assert near == 1
+}

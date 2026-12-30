@@ -16,7 +16,7 @@ treibt jedes Schiff der Menschheit an, sein **Mark** jede Waffe. Gekämpft wird 
 - **Der Körper:** Jeder Abbau hebt den **Puls**. Bei 25, 50 und 75 jagen Antikörper den gierigsten Spieler.
   Bei 100 schlägt das Herz: Alle Gebäude reißen, und der Herzwächter erwacht.
 
-Gefecht gegen einen bis drei Computergegner, drei Schlachtfelder, drei Stärken, 14 Einheiten, 16 Gebäude.
+Gefecht gegen einen bis drei Computergegner, drei Schlachtfelder, drei Stärken (der Computer verdient als Novize rund ein Drittel weniger, als Erzfeind ein Viertel mehr), 14 Einheiten, 16 Gebäude.
 
 ## Bedienung
 
@@ -51,7 +51,8 @@ Bild und Ton durch ([`web/index.html`](web/index.html)). Es gibt keine Bild- ode
 | `app`, `input`, `hud`, `screens`, `view`, `ground`, `effects` | Oberfläche und Darstellung |
 | `audio` | Klangsynthese und Musik |
 | `main` | Schnittstelle zum Browser |
-| `demo`, `stage`, `balance` | nur für Tests, nicht im Spiel enthalten |
+
+`dev/` enthält gestellte Schlachten und die Balance-Messung für die Tests; das Spiel enthält davon nichts.
 
 ## Bauen und testen
 
@@ -72,10 +73,10 @@ blood test --release --tag match --engine native
 ```
 
 ```bash
-blood build balance.root -o target/balance.wasm --emit cdylib --target wasm32-unknown-unknown && node tools/balance.mjs 12
+dev/build.sh balance && node tools/balance.mjs 12
 ```
 
-Der Browsertest braucht Playwright mit Chromium:
+Der Browsertest braucht Playwright mit Chromium (bei globaler Installation vorher `export NODE_PATH=$(npm root -g)`):
 
 ```bash
 node tests/browser.mjs

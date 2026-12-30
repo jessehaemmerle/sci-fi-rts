@@ -58,20 +58,21 @@ pub fn App.input(mut a: App, kind: i32, x: i32, y: i32, code: i32, mods: i32) {
     let live = a.screen == S_PLAY && !a.paused
     match kind {
         1 => { a.held = true; a.click = true; if live { a.press() } }
-        2 => { a.held = false; if live { a.release() } else { a.drag = false } }
-        3 => { if live { a.right() } }
+        2 => { a.held = false; a.slide = false; if live { a.release() } else { a.drag = false; a.armed = false } }
+        // A long press on the panel is still just a press.
+        3 => { if live && !(a.touch && a.on_panel()) { a.right() } }
         4 => a.pan = true
         5 => a.pan = false
         6 => a.key(code)
         7 => { if code >= 37 && code <= 40 { a.arrows[(code - 37).to_u64()] = false } }
-        8 => { a.arrows = [false, false, false, false]; a.pan = false; a.held = false; a.drag = false }
+        8 => { a.arrows = [false, false, false, false]; a.pan = false; a.held = false; a.drag = false; a.slide = false; a.armed = false }
         9 => a.away = true
         _ => {}
     }
 }
 
 fn App.key(mut a: App, code: i32) {
-    if code == 77 { a.music = if a.music > 0 { 0 } else { 7 }; a.sound = if a.music > 0 { 8 } else { 0 }; return }
+    if code == 77 { a.muted = !a.muted; return }
     if a.screen != S_PLAY {
         if code == K_ESC && (a.screen == S_SETUP || a.screen == S_HELP || a.screen == S_CODEX) { a.leave() }
         if code == K_ENTER { if a.screen == S_TITLE { a.screen = S_SETUP } else if a.screen == S_SETUP { a.begin() } }
@@ -264,8 +265,17 @@ fn in_view(y: i32) -> bool { y >= TOP && y < BOTTOM }
 
 /// Left button down on the battlefield or the minimap.
 fn App.press(mut a: App) {
+    // A first finger may be the start of a two-finger pan, so commands wait until it lifts.
+    if a.touch && a.mode != M_NONE && !a.on_panel() { a.armed = true; return }
+    a.strike()
+}
+
+/// Whether the pointer is on the frame or a box instead of the battlefield or the minimap.
+fn App.on_panel(a: App) -> bool { a.on_map().is_none() && (!in_view(a.my) || a.over_widget()) }
+
+fn App.strike(mut a: App) {
     if a.on_map() is .Some(p) {
-        if a.mode == M_ATTACK || a.mode == M_PATROL { a.aim(p.0, p.1) } else if a.mode != M_POWER { a.look_at(p.0, p.1) } else { a.aim(p.0, p.1) }
+        if a.mode == M_NONE || a.mode == M_BUILD { a.slide = true; a.look_at(p.0, p.1) } else { a.aim(p.0, p.1) }
         return
     }
     if !in_view(a.my) || a.over_widget() { return }
@@ -333,6 +343,7 @@ fn App.yes(mut a: App, angry: bool) {
 }
 
 fn App.release(mut a: App) {
+    if a.armed { a.armed = false; if a.mode != M_NONE { a.strike() }; a.slide = false; return }
     if !a.drag { return }
     a.drag = false
     if a.boxed() { a.select_box() } else { a.select_point() }
@@ -341,8 +352,9 @@ fn App.release(mut a: App) {
 fn App.select_box(mut a: App) {
     let x0 = std.num.min(a.drag_x, a.mx)
     let x1 = std.num.max(a.drag_x, a.mx)
-    let y0 = std.num.min(a.drag_y, a.my)
-    let y1 = std.num.max(a.drag_y, a.my)
+    // Units behind the panel are out of sight and stay out of the box.
+    let y0 = std.num.max(std.num.min(a.drag_y, a.my), TOP)
+    let y1 = std.num.min(std.num.max(a.drag_y, a.my), BOTTOM - 8)
     let army: Vec<u32> = []
     let crew: Vec<u32> = []
     for i in 0..a.w.ents.len() {

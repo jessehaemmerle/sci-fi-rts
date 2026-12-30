@@ -13,7 +13,7 @@ const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 
 // The staged build adds one export that places troops, so the battle does not take a quarter of an hour.
-execFileSync("blood", ["build", "demo.root", "-o", "target/demo.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown"], { cwd: root });
+execFileSync("dev/build.sh", ["demo"], { cwd: root });
 const page0 = readFileSync(join(root, "web/index.html"), "utf8");
 writeFileSync(join(root, "target/demo.html"), page0.replace("%WASM%", () => readFileSync(join(root, "target/demo.wasm")).toString("base64")));
 
@@ -109,7 +109,27 @@ const click = (page, x, y, o) => page.mouse.click(x * 2 + 1, y * 2 + 1, o);
   console.log("ok  Kampf bis zum Sieg");
 }
 
-// 3. Touch on a small screen.
+// 3. Overlapping mouse buttons: the order goes through and nothing stays pressed.
+{
+  const page = await open("dist/ichor.html");
+  await page.evaluate(() => {
+    window.sent = [];
+    const real = send;
+    send = (...a) => { if (a[0]) window.sent.push(a[0]); real(...a); };
+  });
+  await page.mouse.move(700, 300);
+  for (const [a, b] of [["left", "right"], ["middle", "left"]]) {
+    await page.mouse.down({ button: a });
+    await page.mouse.down({ button: b });
+    await page.mouse.up({ button: a });
+    await page.mouse.up({ button: b });
+  }
+  assert.deepEqual(await page.evaluate(() => sent), [1, 3, 2, 4, 1, 5, 2]);
+  await page.close();
+  console.log("ok  Überlappende Maustasten");
+}
+
+// 4. Touch on a small screen.
 {
   const page = await open("dist/ichor.html", { viewport: { width: 844, height: 390 }, hasTouch: true });
   const box = await page.locator("canvas").boundingBox();

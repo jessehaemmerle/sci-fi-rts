@@ -388,3 +388,15 @@ pub fn Fb.text_wrap(mut fb: Fb, s: str, x: i32, y: i32, w: i32, c: u8) -> i32 {
     }
     cy + 10
 }
+
+/// How many lines `text_wrap` needs.
+pub fn wrap_lines(s: str, w: i32) -> i32 {
+    let lines: i32 = 1
+    let cx: i32 = 0
+    for word in s.split(" ") {
+        let n = text_width(word)
+        if cx > 0 && cx + n > w { cx = 0; lines += 1 }
+        cx += n + 2
+    }
+    lines
+}

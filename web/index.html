@@ -2,8 +2,9 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>ICHOR</title>
+<meta name="claude:search" content="ICHOR ist ein isometrisches Retro-Echtzeitstrategiespiel in Pixelgrafik mit Science-Fiction-Thema, ähnlich StarCraft, Command &amp; Conquer und Age of Empires. Man baut eine Basis auf dem Leichnam eines Gottes, sammelt Rohstoffe, bildet Truppen aus und besiegt Computergegner. Game, RTS, Strategie, Gefecht.">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   body { position: fixed; inset: 0; font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #e8dcc8; }
@@ -84,6 +85,8 @@ function probe(g) {
   return { screen, tick, ichor, mark, used, cap, selected, mode, camX, camY, winner, paused, pulse };
 }
 
+const inBattle = p => p.screen === SCREEN_PLAY && !p.paused;
+
 // ── Picture ──
 let last = 0, frames = 0;
 function frame(now) {
@@ -94,7 +97,7 @@ function frame(now) {
     g.e.ic_frame(g.h, ms, g.px, W * H);
     pixels.set(new Uint32Array(g.e.memory.buffer, g.px, W * H));
     ctx.putImageData(image, 0, 0);
-    if (frames++ % 20 === 0) full.hidden = !document.fullscreenEnabled || !!document.fullscreenElement || probe(g).screen === SCREEN_PLAY;
+    if (frames++ % 20 === 0) full.hidden = !document.fullscreenEnabled || !!document.fullscreenElement || inBattle(probe(g));
   });
   pump();
 }
@@ -153,6 +156,16 @@ const fingers = new Map();
 let press = 0, panning = false;
 const middle = () => { const p = [...fingers.values()]; return { clientX: (p[0].clientX + p[1].clientX) / 2, clientY: (p[0].clientY + p[1].clientY) / 2, pointerType: "touch" }; };
 
+// While one mouse button is held, browsers report the others only as moves, so compare the button masks.
+let buttons = 0;
+function mouse(e) {
+  const now = e.buttons, changed = now ^ buttons;
+  buttons = now;
+  if (changed & 1) point(now & 1 ? EV.down : EV.up, e);
+  if (changed & 4) point(now & 4 ? EV.midDown : EV.midUp, e);
+  if (changed & 2 && now & 2) point(EV.right, e);
+}
+
 addEventListener("pointerdown", e => {
   if (e.target !== canvas) return;
   e.preventDefault();
@@ -174,7 +187,7 @@ addEventListener("pointerdown", e => {
     return;
   }
   point(EV.move, e);
-  point(e.button === 0 ? EV.down : e.button === 1 ? EV.midDown : EV.right, e);
+  mouse(e);
 });
 addEventListener("pointermove", e => {
   if (e.pointerType === "touch") {
@@ -185,6 +198,7 @@ addEventListener("pointermove", e => {
     return;
   }
   point(EV.move, e);
+  if (buttons) mouse(e);
 });
 function lift(e) {
   if (e.pointerType === "touch") {
@@ -193,11 +207,17 @@ function lift(e) {
     if (panning) { if (!fingers.size) { panning = false; send(EV.blur, 0, 0, 0, TOUCH); } } else point(EV.up, e);
     return;
   }
-  if (e.button === 0) point(EV.up, e);
-  if (e.button === 1) point(EV.midUp, e);
+  mouse(e);
 }
 addEventListener("pointerup", lift);
-addEventListener("pointercancel", lift);
+addEventListener("pointercancel", e => {
+  // The system took the pointer away: drop the gesture instead of finishing it.
+  fingers.delete(e.pointerId);
+  clearTimeout(press);
+  if (!fingers.size) panning = false;
+  buttons = 0;
+  send(EV.blur, 0, 0, 0, 0);
+});
 document.documentElement.addEventListener("pointerleave", () => send(EV.leave, 0, 0, 0, 0));
 addEventListener("contextmenu", e => e.preventDefault());
 

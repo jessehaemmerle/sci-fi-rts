@@ -173,7 +173,7 @@ fn App.draw_minimap(mut a: App) {
     a.fb.clip(MAP_X, MAP_Y, MAP_X + 161, MAP_Y + 80)
     a.fb.frame(x, y, 40, 17, gfx.col(gfx.R_WHITE, 7))
     a.fb.unclip()
-    if a.held && !a.drag && a.mode == M_NONE && !a.paused && a.on_map() is .Some(p) { a.look_at(p.0, p.1) }
+    if a.slide && !a.paused && a.on_map() is .Some(p) { a.look_at(p.0, p.1) }
 }
 
 fn map_px(x: f32, y: f32) -> (i32, i32) { (MAP_X + 80 + (x - y).to_i32(), MAP_Y + ((x + y) * 0.5).to_i32()) }
@@ -379,7 +379,7 @@ fn App.describe(mut a: App, c: Cmd, hotkey: str) {
 /// A tooltip box; `y` 0 puts it right above the command card.
 fn App.tip(mut a: App, x: i32, y: i32, title: str, body: str, ichor: i32, mark: i32) {
     let w: i32 = 196
-    let lines = 1 + gfx.text_width(body) / (w - 24)
+    let lines = gfx.wrap_lines(body, w - 14)
     let h = 18 + lines * 10 + (if ichor + mark > 0 { 11 } else { 0 })
     let ty = if y == 0 { BOTTOM - h - 2 } else { y }
     a.panel(x, ty, w, h)

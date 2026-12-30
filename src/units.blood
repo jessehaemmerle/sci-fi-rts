@@ -482,7 +482,7 @@ fn World.gather(mut w: World, i: u64) {
 
 fn World.haul(mut w: World, i: u64) {
     let e = w.ents[i]
-    let .Some(h) = w.nearest_depot(e.owner, e.x, e.y) else { return }
+    let .Some(h) = w.nearest_depot(e.owner, e.x, e.y) else { w.idle(i); return }
     let hq = w.ents[h]
     if hq.gap(e.x, e.y) > 0.75 {
         w.travel(i, hq.rect(), 1, hq.x, hq.y)
@@ -491,8 +491,9 @@ fn World.haul(mut w: World, i: u64) {
     }
     if e.owner < BODY {
         let p = e.owner.to_u64()
-        // Computer players of the lowest and highest level earn less or more.
-        let k: i32 = if w.players[p].human { 100 } else { match w.players[p].level { 0 => 70, 1 => 100, _ => 130 } }
+        // Computer players of the lowest and highest level earn less or more. At the slow pace of the
+        // lowest level cheap troops win, so there the Synode gives up less than the Drift.
+        let k: i32 = if w.players[p].human { 100 } else { match w.players[p].level { 0 => if w.players[p].faction == rules.SYNODE { 75 } else { 63 }, 1 => 100, _ => 125 } }
         w.players[p].ichor += e.cargo * k / 100
         w.players[p].mined += e.cargo
     }
@@ -616,8 +617,10 @@ fn World.deliver(mut w: World, i: u64, kind: i32) {
     w.emit(Ev { what: .Trained, x: e.x, y: e.y, a: kind, owner: e.owner })
     let x = e.tx.to_i32()
     let y = e.ty.to_i32()
+    // Where `erect` puts the rally point: nobody chose it, so workers go mining.
+    let unset = std.f32.abs(e.tx - e.x) < 0.01 && std.f32.abs(e.ty - e.y - rules.def(e.kind).size.to_f32() * 0.5 - 1.2) < 0.01
     if rules.is_worker(kind) {
-        if inside(x, y) && w.tiles[at(x, y)] == T_CRYSTAL { w.gather_at(n, x, y) } else if w.players[e.owner.to_u64()].human && dist(e.x, e.y, e.tx, e.ty) > 4.0 { w.send(n, O_MOVE, e.tx, e.ty) } else { w.send_gather(n) }
+        if inside(x, y) && w.tiles[at(x, y)] == T_CRYSTAL { w.gather_at(n, x, y) } else if w.players[e.owner.to_u64()].human && !unset { w.send(n, O_MOVE, e.tx, e.ty) } else { w.send_gather(n) }
     } else {
         w.send(n, O_AMOVE, e.tx, e.ty)
     }

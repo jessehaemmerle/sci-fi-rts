@@ -1,5 +1,5 @@
 // Balance-Messung: node tools/balance.mjs [Partien je Stufe] [--trace SEED]
-// Vorher: blood build balance.root -o target/balance.wasm --emit cdylib --target wasm32-unknown-unknown
+// Vorher: dev/build.sh balance
 import { readFileSync } from 'node:fs';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { cpus } from 'node:os';

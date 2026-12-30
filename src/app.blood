@@ -86,6 +86,11 @@ pub struct App {
     touch: bool
     /// The pointer has left the page, so its last position means nothing.
     away: bool
+    /// The left button went down on the minimap and steers the view.
+    slide: bool
+    /// A finger is down with a command armed; lifting it carries the command out.
+    armed: bool
+    muted: bool
     arrows: [bool; 4]
     drag: bool
     drag_x: i32
@@ -136,7 +141,7 @@ pub fn App.new(seed: u32) -> App {
         fb: gfx.Fb.new(), at: art.Atlas.new(), spr: Vec.filled<i32>((rules.KINDS * DIRS * 3).to_u64(), -1i32), crystals: [], props: [], well: 0, skull: 0, job: 0
         screen: S_LOAD, paused: false, over: false, w: sim.World.new(1, 0, [0, 1], 0, false), ground: [], ground_row: 0
         fog: Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32), acc: 0.0, t: 0.0, dt: 0.0, beat_phase: 0.0, beat: 0.0
-        mx: 320, my: 180, held: false, click: false, shift: false, ctrl: false, pan: false, touch: false, away: true, arrows: [false, false, false, false]
+        mx: 320, my: 180, held: false, click: false, shift: false, ctrl: false, pan: false, touch: false, away: true, slide: false, armed: false, muted: false, arrows: [false, false, false, false]
         drag: false, drag_x: 0, drag_y: 0, last_click: -9.0, last_pick: 0, last_digit: -1, last_digit_at: -9.0, hint: -1
         cam_x: 0.0, cam_y: 0.0, shake: 0.0, alert_x: 0.0, alert_y: 0.0
         sel: [], groups: [[], [], [], [], [], [], [], [], [], []], mode: 0, mode_arg: 0, ghosts: [], parts: [], beams: [], waves: [], notes: [], pings: []
@@ -277,7 +282,7 @@ pub fn App.frame(mut a: App, ms: f32) {
     if a.beat_phase >= 1.0 { a.beat_phase -= 1.0 }
     let p = a.beat_phase
     a.beat = std.f32.exp(-p * 9.0) + (if p > 0.28 { 0.6 * std.f32.exp((0.28 - p) * 9.0) } else { 0.0 })
-    a.syn.volume(a.music, a.sound)
+    if a.muted { a.syn.volume(0, 0) } else { a.syn.volume(a.music, a.sound) }
     a.fb.unclip()
     match a.screen {
         S_LOAD => a.draw_load()
