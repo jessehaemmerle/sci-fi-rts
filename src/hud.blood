@@ -172,7 +172,7 @@ fn App.draw_selection(mut a: App) {
         let _ = a.fb.text(rules.civ_name(me.civ), x + 4, y + 4, gfx.col(gfx.R_PLAYER, 6))
         let _ = a.fb.text("Zeitalter: ${rules.age_name(me.age)}", x + 4, y + 18, ink(5))
         let _ = a.fb.text("Karte: ${rules.map_name(a.w.map)}   Relikte: ${me.relics}", x + 4, y + 30, ink(4))
-        if idle > 0 && a.button(x + 4, y + 48, 150, 16, "$idle Siedler ohne Auftrag (Tab)", true) { a.next_idle() }
+        if idle > 0 && a.button(x + 4, y + 48, 176, 16, "$idle Siedler ohne Auftrag (Tab)", true) { a.next_idle() }
         return
     }
     if a.sel.len() > 1 { a.draw_group(x, y); return }
@@ -199,15 +199,14 @@ fn App.draw_selection(mut a: App) {
     if e.owner == 0 && a.w.queues[i].len() > 0 { a.draw_queue(i, tx, y); return }
     let line = y + 13
     if d.dmg > 0 {
-        let up = if e.owner < sim.WILD && !rules.is_building(e.kind) { a.w.players[e.owner.to_u64()].weapon } else { 0 }
-        let dmg = d.dmg * (100 + up * 15) / 100
-        let far = a.w.range_of(i)
-        let reach: str = if far >= 1.5 { "   Reichweite ${far.to_i32()}" } else { "" }
-        let _ = a.fb.text("Angriff $dmg   Panzerung ${a.w.plate(i, false)}/${a.w.plate(i, true)}$reach", tx, line, ink(5))
+        let dmg = a.w.attack_of(i)
+        let tenths = (a.w.range_of(i) * 10.0 + 0.5).to_i32()
+        let reach: str = if tenths >= 15 { "  Reichw. ${tenths / 10}${if tenths % 10 != 0 { ",${tenths % 10}" } else { "" }}" } else { "" }
+        let _ = a.fb.text("Angriff $dmg  Panzer ${a.w.plate(i, false)}/${a.w.plate(i, true)}$reach", tx, line, ink(5))
         line += 10
         if d.bonus > 0 {
             let vs: str = match d.bonus_vs { 3 => "Späher und Schreiter", 5 => "Gebäude", _ => "Infanterie" }
-            let _ = a.fb.text("+${d.bonus} gegen $vs", tx, line, gfx.col(gfx.R_GOLD, 5))
+            let _ = a.fb.text("+${d.bonus * dmg / std.num.max(d.dmg, 1)} gegen $vs", tx, line, gfx.col(gfx.R_GOLD, 5))
             line += 10
         }
     } else if e.kind != rules.RELIC && e.kind != rules.GRAZER {
@@ -354,7 +353,7 @@ fn App.draw_card(mut a: App) {
 fn App.lack(a: App, why: i32, age: i32) -> str {
     match why {
         10 => " Erst im Zeitalter ${rules.age_name(age)}."
-        11 => " Es fehlen noch zwei Gebäude dieses Zeitalters."
+        11 => " Dafür müssen zwei Gebäude dieses Zeitalters stehen."
         6 => " Die Vorstufe fehlt noch."
         8 => " Wird bereits erforscht."
         _ => ""
@@ -427,9 +426,9 @@ fn App.draw_pointer(mut a: App) {
 /// Whether step `k` of the introduction is done.
 fn App.learned(a: App, k: i32) -> bool {
     match k {
-        0 => a.w.count(0, rules.U_WORKER, true) >= 7
-        1 => a.w.players[0].mined >= 120
-        2 => a.w.count(0, rules.building(rules.B_HOUSE), true) >= 1
+        0 => a.w.count(0, rules.building(rules.B_HOUSE), true) >= 1
+        1 => a.w.count(0, rules.U_WORKER, true) >= 7
+        2 => a.w.players[0].mined >= 150
         3 => a.w.has(0, rules.B_SAW) && a.w.has(0, rules.B_BARRACKS)
         4 => a.w.players[0].age >= 1
         5 => {
@@ -443,9 +442,9 @@ fn App.learned(a: App, k: i32) -> bool {
 
 fn lesson_text(k: i32) -> str {
     match k {
-        0 => "Wähle das Koloniezentrum (Taste B) und bilde mit Q Siedler aus, bis du sieben hast."
-        1 => "Wähle Siedler und schicke sie mit Rechtsklick zu Beerensträuchern, Grasern und Bäumen."
-        2 => "Der Wohnraum wird knapp. Siedler wählen, Q für Wirtschaftsgebäude, dann Wohnmodul."
+        0 => "Wähle einen Siedler (Tab), drücke Q für Wirtschaftsgebäude, dann Q für ein Wohnmodul, und klicke auf freien Boden."
+        1 => "Wähle das Koloniezentrum (Taste B) und bilde mit Q Siedler aus, bis du sieben hast."
+        2 => "Schicke Siedler mit Rechtsklick zu Beerensträuchern, Grasern und Bäumen. Doppelklick wählt alle Siedler im Bild."
         3 => "Baue ein Sägewerk am Waldrand (Q, dann E) und eine Kaserne (W, dann Q)."
         4 => "Sammle 400 Nahrung und steige im Koloniezentrum mit W ins Zeitalter der Siedlung auf."
         5 => "Bilde acht Kämpfer aus. Türme und Mauern (W bei den Siedlern) schützen deine Siedlung."
@@ -458,13 +457,13 @@ fn App.teach(mut a: App) {
 }
 
 /// The adviser may cover a corner of the battlefield; clicks there must not fall through.
-fn App.over_widget(a: App) -> bool { a.lessons && a.inside(4, TOP + 4, 210, 52) }
+fn App.over_widget(a: App) -> bool { a.lessons && a.inside(4, TOP + 4, 214, 62) }
 
 fn App.draw_lesson(mut a: App) {
     if !a.lessons { return }
-    a.panel(4, TOP + 4, 210, 52)
+    a.panel(4, TOP + 4, 214, 62)
     let _ = a.fb.text("Berater  ${a.lesson + 1}/7", 11, TOP + 9, gfx.col(gfx.R_GOLD, 6))
-    a.fb.text_right("H: ausblenden", 207, TOP + 9, ink(if a.over_widget() { 6 } else { 3 }))
-    let _ = a.fb.text_wrap(lesson_text(a.lesson), 11, TOP + 20, 196, ink(6))
+    a.fb.text_right("H: ausblenden", 211, TOP + 9, ink(if a.over_widget() { 6 } else { 3 }))
+    let _ = a.fb.text_wrap(lesson_text(a.lesson), 11, TOP + 20, 200, ink(6))
     if a.over_widget() && a.click { a.click = false; a.lessons = false }
 }

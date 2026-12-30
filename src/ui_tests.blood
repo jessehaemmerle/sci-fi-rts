@@ -264,7 +264,7 @@ test "control groups survive losses" {
     assert a.sel.len() == 1 && a.sel[0] == two
 }
 
-test "delete cancels a site and pulls down a finished building" {
+test "delete cancels a site at once, but pulls a building down only on the second press" {
     let a = playing()
     let site = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, false)
     a.sel = [site]
@@ -274,7 +274,17 @@ test "delete cancels a site and pulls down a finished building" {
     let house = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, true)
     a.sel = [house]
     a.key(K_DELETE)
+    assert a.w.find(house).is_some()
+    a.key(K_DELETE)
     assert a.w.find(house).is_none() && a.w.players[0].res[1] == wood + 22
+    // The colony centre with a queue: delete only empties the queue.
+    a.key(66)
+    let _ = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, true)
+    a.w.recount()
+    a.key(81)
+    a.key(K_DELETE)
+    a.key(K_DELETE)
+    assert a.lead() == rules.building(rules.B_HQ)
 }
 
 test "pausing stops the clock, giving up leads home" {
@@ -364,11 +374,11 @@ test "M mutes and brings the old volume back" {
 test "the adviser moves on as the colony grows" {
     let a = playing()
     assert a.lesson == 0
-    for _ in 0i32..3 { let _ = a.w.spawn(rules.U_WORKER, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 4.0) }
+    let _ = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, true)
     a.wait(1)
     assert a.lesson == 1
+    for _ in 0i32..3 { let _ = a.w.spawn(rules.U_WORKER, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 4.0) }
     a.w.players[0].mined = 200
-    let _ = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, true)
     a.wait(1)
     assert a.lesson == 3
 }

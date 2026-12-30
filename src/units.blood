@@ -279,7 +279,8 @@ fn World.acquire(w: World, i: u64, far: f32, buildings: bool) -> u32 {
         if std.f32.abs(t.x - e.x) > far + 3.0 || std.f32.abs(t.y - e.y) > far + 3.0 { continue }
         let house = rules.is_building(t.kind)
         if e.owner == WILD && house || ram && !house { continue }
-        let wall = rules.is_wall(t.kind)
+        // Finished walls are left alone unless they are in the way; a rival's foundations never are.
+        let wall = rules.is_wall(t.kind) && t.done
         if wall && e.blocked == 0 { continue }
         let gap = t.gap(e.x, e.y)
         if gap > far { continue }
@@ -332,13 +333,21 @@ fn World.engage(mut w: World, i: u64, t: u64) {
     if w.ents[i].stuck > 200 { w.idle(i) }
 }
 
+/// Damage of one blow with the owner's weapon technologies: 15 % a level, and at least one point.
+pub fn World.attack_of(w: World, i: u64) -> i32 {
+    let e = w.ents[i]
+    let d = rules.def(e.kind)
+    if e.owner >= WILD || rules.is_building(e.kind) || d.dmg == 0 { return d.dmg }
+    let level = w.players[e.owner.to_u64()].weapon
+    d.dmg + std.num.max(level, d.dmg * level * 15 / 100)
+}
+
 fn World.fire(mut w: World, i: u64, t: u64) {
     let e = w.ents[i]
     let d = rules.def(e.kind)
     let foe = w.ents[t]
-    let level: i32 = if e.owner < WILD && !rules.is_building(e.kind) { w.players[e.owner.to_u64()].weapon } else { 0 }
-    let dmg = d.dmg * (100 + level * 15) / 100
-    let bonus = d.bonus * (100 + level * 15) / 100
+    let dmg = w.attack_of(i)
+    let bonus = d.bonus * dmg / std.num.max(d.dmg, 1)
     w.ents[i].cd = d.cd
     let far = dist(e.x, e.y, foe.x, foe.y)
     // Shells fly to a spot and can be dodged; bolts take a moment; everything else lands at once.
@@ -431,10 +440,11 @@ pub fn World.kill(mut w: World, i: u64) {
     w.ents[i].live = false
     w.paths[i].clear()
     w.queues[i].clear()
-    if building {
+    if building && (e.done || e.built > 0 || rules.building_role(e.kind) == rules.B_FARM) {
         let q = e.rect()
         for y in q.1..q.3 { for x in q.0..q.2 { w.tiles[at(x, y)] = T_FREE; w.amount[at(x, y)] = 0 } }
     }
+    if building && e.cargo > 0 && e.owner < WILD { w.players[e.owner.to_u64()].relics -= e.cargo }
     // Relics outlast whoever held them.
     let relics = if building { e.cargo } else if e.relic { 1 } else { 0 }
     for _ in 0i32..relics {
@@ -543,11 +553,10 @@ pub fn World.gather_at(mut w: World, i: u64, x: i32, y: i32) {
     w.replan(i)
 }
 
-/// Looks for more of what the worker carries, first around its old spot, then around itself.
+/// Looks for more of what the settler carries close to its old spot. Farther afield is for its owner to decide.
 fn World.gather_on(mut w: World, i: u64) {
     let e = w.ents[i]
     if w.nearest_res(e.tx, e.ty, 9.0, e.carry) is .Some(c) { w.gather_at(i, c.0, c.1); return }
-    if w.nearest_res(e.x, e.y, 14.0, e.carry) is .Some(c) { w.gather_at(i, c.0, c.1); return }
     if e.cargo > 0 && e.order != O_RETURN { w.ents[i].order = O_RETURN; w.replan(i) } else { w.idle(i) }
 }
 
@@ -692,10 +701,11 @@ fn World.construct(mut w: World, i: u64) {
     w.ents[i].work += 1
     if site.done {
         if site.hp >= d.hp { w.after_work(i, site.kind, e.target); return }
-        if w.tick % 2 == 0 { w.ents[t].hp = std.num.min(site.hp + std.num.max(d.hp / 600, 1), d.hp) }
+        if w.tick % 2 == 0 { w.ents[t].hp = std.num.min(site.hp + std.num.max(d.hp / 2000, 1), d.hp) }
         return
     }
     let total = d.secs * rules.TPS
+    if site.built == 0 { w.stamp(t) }
     w.ents[t].built += 1
     // Hit points grow with the walls, spread evenly over the build time.
     let b = w.ents[t].built
@@ -713,6 +723,8 @@ fn World.construct(mut w: World, i: u64) {
 /// Finds a finished builder something useful to do: the next site, or the work the building is for.
 fn World.after_work(mut w: World, i: u64, kind: i32, built: u32) {
     let e = w.ents[i]
+    // Whoever built a field tends it.
+    if rules.building_role(kind) == rules.B_FARM && w.farm_free(built, i) { w.idle(i); w.ents[i].order = O_FARM; w.ents[i].target = built; return }
     let best: f32 = 9.0
     let next: u32 = 0
     for j in 0..w.ents.len() {
@@ -763,6 +775,8 @@ fn World.run_building(mut w: World, i: u64) {
     let q = w.queues[i][0]
     w.ents[i].work += 1
     if w.ents[i].work < w.job_ticks(i) { return }
+    // With the world full the unit waits in the building.
+    if q < TECH && w.ents.len() >= MAX_ENTS { let room = false; for o in w.ents { if !o.live { room = true } }; if !room { return } }
     w.ents[i].work = 0
     let _ = w.queues[i].remove(0) ?? q
     if q >= TECH {

@@ -261,7 +261,8 @@ pub fn World.erect(mut w: World, kind: i32, owner: i32, tx: i32, ty: i32, done: 
     let .Some(i) = w.find(r) else { return 0 }
     w.ents[i].done = done
     if !done { w.ents[i].hp = std.num.max(d.hp / 10, 1) }
-    w.stamp(i)
+    // A foundation blocks nobody until the first stone is laid; fields never block.
+    if done || rules.building_role(kind) == rules.B_FARM { w.stamp(i) }
     // New units gather just below the building.
     w.ents[i].tx = tx.to_f32() + half
     w.ents[i].ty = (ty + d.size).to_f32() + 1.2

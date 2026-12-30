@@ -91,6 +91,9 @@ pub struct App {
     walling: bool
     wall_x: i32
     wall_y: i32
+    /// The building a first press of Delete has marked for demolition, and when.
+    raze: u32
+    raze_at: f32
     /// Which page of the building menu is open: 0 none, 1 economy, 2 military.
     menu: i32
     last_click: f32
@@ -140,7 +143,7 @@ pub fn App.new(seed: u32) -> App {
         screen: S_LOAD, paused: false, over: false, w: sim.World.new(1, 0, [0, 1], 0, false), ground: [], ground_row: 0
         fog: Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32), acc: 0.0, t: 0.0, dt: 0.0
         mx: 320, my: 180, held: false, click: false, shift: false, ctrl: false, pan: false, touch: false, away: true, slide: false, armed: false, muted: false, arrows: [false, false, false, false]
-        drag: false, drag_x: 0, drag_y: 0, walling: false, wall_x: 0, wall_y: 0, menu: 0, last_click: -9.0, last_pick: 0, last_digit: -1, last_digit_at: -9.0, hint: -1
+        drag: false, drag_x: 0, drag_y: 0, walling: false, wall_x: 0, wall_y: 0, raze: 0, raze_at: 0.0, menu: 0, last_click: -9.0, last_pick: 0, last_digit: -1, last_digit_at: -9.0, hint: -1
         cam_x: 0.0, cam_y: 0.0, shake: 0.0, alert_x: 0.0, alert_y: 0.0
         sel: [], groups: [[], [], [], [], [], [], [], [], [], []], mode: 0, mode_arg: 0, ghosts: [], parts: [], beams: [], waves: [], notes: [], pings: []
         lesson: 0, lessons: true, fx: 77

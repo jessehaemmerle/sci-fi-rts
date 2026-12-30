@@ -186,7 +186,8 @@ test "walls block everyone, gates let only their owner through" {
     let _ = w.erect(rules.building(rules.B_WALL), 0, tx, ty, true)
     let gate = w.erect(rules.building(rules.B_GATE), 0, tx + 1, ty, false)
     assert !w.pass(tx, ty, 0) && !w.pass(tx, ty, 1)
-    assert !w.pass(tx + 1, ty, 0)
+    // A foundation blocks nobody, but its plot is taken.
+    assert w.pass(tx + 1, ty, 1) && !w.can_place(rules.building(rules.B_HOUSE), tx + 1, ty)
     let g = w.find(gate) ?? 0
     w.ents[g].done = true
     w.stamp(g)
@@ -280,6 +281,9 @@ test "technologies sharpen blades, harden plate and toughen settlers" {
     w.learn(0, rules.T_ARMOR)
     w.learn(0, rules.T_WEAPON)
     assert w.plate(g, true) == plate + 1 && w.players[0].weapon == 1
+    // Even a weak blow gains a point per level.
+    let lancer = w.find(w.spawn(rules.U_LANCER, 0, 41.0, 40.0)) ?? 0
+    assert w.attack_of(lancer) == rules.def(rules.U_LANCER).dmg + 1 && w.attack_of(g) == 8
 }
 
 test "a relic carried into the archive pays Ichor until the archive falls" {
@@ -297,7 +301,7 @@ test "a relic carried into the archive pays Ichor until the archive falls" {
     assert w.players[0].res[3] >= ichor + 7
     let relics = w.count(WILD, rules.RELIC, true)
     w.kill(w.find(archive) ?? 0)
-    assert w.count(WILD, rules.RELIC, true) == relics + 1
+    assert w.count(WILD, rules.RELIC, true) == relics + 1 && w.players[0].relics == 0
 }
 
 test "rippers hunt whoever comes close and leave buildings alone" {

@@ -105,15 +105,22 @@ fn App.key(mut a: App, code: i32) {
     for s in 0..10 { if SLOT_KEYS[s] == code && card[s].act != A_NONE { a.run_cmd(card[s]); return } }
 }
 
-/// Delete: cancels the last job or the site; an idle building of one's own is pulled down.
+/// Delete: cancels the last job or the site. An idle building of one's own comes down on the second press.
 fn App.remove(mut a: App) {
     if !a.own_selection() { return }
     let .Some(i) = a.w.find(a.sel[0]) else { return }
     let e = a.w.ents[i]
     if !rules.is_building(e.kind) { return }
-    if !e.done || a.w.queues[i].len() > 0 { a.w.cancel(a.sel[0]) } else {
-        for r in a.sel.clone() { a.w.demolish(r) }
+    if !e.done || a.w.queues[i].len() > 0 { a.w.cancel(a.sel[0]); a.raze = 0; a.beep(audio.CLICK); return }
+    if a.raze != a.sel[0] || a.t - a.raze_at > 2.0 {
+        a.raze = a.sel[0]
+        a.raze_at = a.t
+        a.say("${rules.name(e.kind)} abreißen? Noch einmal Entf.", gfx.R_FIRE)
+        a.beep(audio.DENY)
+        return
     }
+    a.w.demolish(a.sel[0])
+    a.raze = 0
     a.beep(audio.CLICK)
 }
 
@@ -152,7 +159,7 @@ fn App.next_idle(mut a: App) {
         a.sel = [a.w.ref_of(i)]
         a.look_at(a.w.ents[i].x, a.w.ents[i].y)
     } else {
-        a.say("Kein untätiger Arbeiter", gfx.R_TEXT)
+        a.say("Kein untätiger Siedler", gfx.R_TEXT)
     }
 }
 
@@ -355,6 +362,7 @@ fn App.place_wall(mut a: App) {
     for t in a.wall_tiles() { if a.known_ground(t.0, t.1, 1) { known.push(t) } }
     let n = a.w.build_wall(0, crew, known)
     if n == 0 { a.refuse(if a.w.afford(0, a.w.price(0, rules.building(rules.B_WALL))) != sim.OK { sim.NO_ORE } else { sim.BAD_PLACE }); return }
+    if n < known.len().to_i32() && a.w.afford(0, a.w.price(0, rules.building(rules.B_WALL))) != sim.OK { a.say("Das Erz reicht nur für $n Mauerstücke", gfx.R_FIRE) }
     a.drain()
     if !a.shift { a.mode = M_NONE; a.menu = 0 }
 }
