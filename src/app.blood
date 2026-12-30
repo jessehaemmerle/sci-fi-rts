@@ -1,0 +1,352 @@
+/// The application: everything between the player and the simulation.
+namespace ui
+
+// Screens.
+pub const S_LOAD: i32 = 0
+pub const S_TITLE: i32 = 1
+pub const S_SETUP: i32 = 2
+pub const S_HELP: i32 = 3
+pub const S_CODEX: i32 = 4
+pub const S_GROUND: i32 = 5
+pub const S_PLAY: i32 = 6
+pub const S_END: i32 = 7
+
+// What the next click on the battlefield means.
+const M_NONE: i32 = 0
+const M_ATTACK: i32 = 1
+const M_PATROL: i32 = 2
+const M_BUILD: i32 = 3
+const M_POWER: i32 = 4
+
+/// The battlefield occupies these screen rows.
+const TOP: i32 = 14
+const BOTTOM: i32 = 278
+/// Size of the painted ground in pixels.
+const GW: i32 = 2560
+const GH: i32 = 1280
+
+const DIRS: i32 = 8
+const PROPS: i32 = 9
+
+/// A speck of fire, smoke or blood. Positions in tiles, life in seconds.
+@derive(Copy)
+struct Part { x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32, life: f32, full: f32, ramp: i32, size: f32, grow: f32, fall: f32 }
+
+/// A flash of light between two points.
+@derive(Copy)
+struct Beam { x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, life: f32, ramp: i32 }
+
+/// An expanding ring on the ground.
+@derive(Copy)
+struct Wave { x: f32, y: f32, r: f32, speed: f32, life: f32, full: f32, ramp: i32 }
+
+/// An enemy building as it was last seen.
+@derive(Copy)
+struct Ghost { who: u32, kind: i32, owner: i32, x: f32, y: f32 }
+
+struct Note { text: str, life: f32, ramp: i32 }
+
+/// A blinking spot on the minimap.
+@derive(Copy)
+struct Ping { x: f32, y: f32, life: f32, ramp: i32 }
+
+pub struct App {
+    pub fb: gfx.Fb
+    pub at: art.Atlas
+    /// Sprite numbers by (kind * DIRS + direction) * 3 + walk frame.
+    spr: Vec<i32>
+    crystals: Vec<i32>
+    props: Vec<i32>
+    well: i32
+    skull: i32
+    job: i32
+
+    pub screen: i32
+    pub paused: bool
+    over: bool
+    pub w: sim.World
+    ground: Vec<u8>
+    ground_row: i32
+    /// Eased darkness per tile: 0 in view, 32 remembered, 112 unknown.
+    fog: Vec<i32>
+    acc: f32
+    pub t: f32
+    dt: f32
+    beat_phase: f32
+    beat: f32
+
+    // Pointer and keyboard.
+    pub mx: i32
+    pub my: i32
+    held: bool
+    click: bool
+    shift: bool
+    ctrl: bool
+    pan: bool
+    touch: bool
+    /// The pointer has left the page, so its last position means nothing.
+    away: bool
+    arrows: [bool; 4]
+    drag: bool
+    drag_x: i32
+    drag_y: i32
+    last_click: f32
+    last_pick: u32
+    last_digit: i32
+    last_digit_at: f32
+    hint: i32
+
+    pub cam_x: f32
+    pub cam_y: f32
+    shake: f32
+    alert_x: f32
+    alert_y: f32
+
+    pub sel: Vec<u32>
+    groups: Vec<Vec<u32>>
+    pub mode: i32
+    mode_arg: i32
+    ghosts: Vec<Ghost>
+    parts: Vec<Part>
+    beams: Vec<Beam>
+    waves: Vec<Wave>
+    notes: Vec<Note>
+    pings: Vec<Ping>
+    lesson: i32
+    lessons: bool
+    fx: u32
+
+    // Setup choices.
+    pub faction: i32
+    pub map: i32
+    pub level: i32
+    pub foes: i32
+    pub speed: i32
+    codex: i32
+    back: i32
+    pub seed: u32
+
+    pub music: i32
+    pub sound: i32
+    pub syn: audio.Synth
+}
+
+pub fn App.new(seed: u32) -> App {
+    App {
+        fb: gfx.Fb.new(), at: art.Atlas.new(), spr: Vec.filled<i32>((rules.KINDS * DIRS * 3).to_u64(), -1i32), crystals: [], props: [], well: 0, skull: 0, job: 0
+        screen: S_LOAD, paused: false, over: false, w: sim.World.new(1, 0, [0, 1], 0, false), ground: [], ground_row: 0
+        fog: Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32), acc: 0.0, t: 0.0, dt: 0.0, beat_phase: 0.0, beat: 0.0
+        mx: 320, my: 180, held: false, click: false, shift: false, ctrl: false, pan: false, touch: false, away: true, arrows: [false, false, false, false]
+        drag: false, drag_x: 0, drag_y: 0, last_click: -9.0, last_pick: 0, last_digit: -1, last_digit_at: -9.0, hint: -1
+        cam_x: 0.0, cam_y: 0.0, shake: 0.0, alert_x: 0.0, alert_y: 0.0
+        sel: [], groups: [[], [], [], [], [], [], [], [], [], []], mode: 0, mode_arg: 0, ghosts: [], parts: [], beams: [], waves: [], notes: [], pings: []
+        lesson: 0, lessons: true, fx: 77
+        faction: 0, map: 0, level: 0, foes: 1, speed: 1, codex: 0, back: S_TITLE, seed
+        music: 7, sound: 8, syn: audio.Synth.new()
+    }
+}
+
+/// Cosmetic randomness in 0..1, independent of the simulation.
+@overflow(wrap)
+fn App.rnd(mut a: App) -> f32 {
+    a.fx = a.fx * 1664525 + 1013904223
+    ((a.fx >> 12) & 0xffff).to_f32() / 65536.0
+}
+
+/// Number of sprite jobs before the title screen appears.
+fn total_jobs() -> i32 { rules.KINDS * DIRS + 9 + PROPS + 2 }
+
+/// Renders one batch of sprites. Answers whether work is left.
+fn App.load_step(mut a: App) -> bool {
+    let j = a.job
+    if j >= total_jobs() { return false }
+    a.job += 1
+    let kinds = rules.KINDS * DIRS
+    if j < kinds {
+        let kind = j / DIRS
+        let d = j % DIRS
+        // Buildings always face the same way.
+        if rules.is_building(kind) && d > 0 { a.job += DIRS - d - 1; return true }
+        for f in 0i32..art.frames(kind) {
+            a.spr[(j * 3 + f).to_u64()] = a.at.render(art.model(kind, f), d.to_f32() * 0.7854)
+        }
+    } else if j < kinds + 9 {
+        let k = j - kinds
+        a.crystals.push(a.at.render(art.crystal(k / 3, k % 3), 0.0))
+    } else if j < kinds + 9 + PROPS {
+        let k = j - kinds - 9
+        a.props.push(a.at.render(art.prop(k), k.to_f32() * 0.7854))
+    } else if j == kinds + 9 + PROPS {
+        a.well = a.at.render(art.well(), 0.0)
+    } else {
+        a.skull = a.at.render(art.skull(), 0.5)
+    }
+    true
+}
+
+/// The sprite of a kind looking along `face` radians.
+fn App.sprite(a: App, kind: i32, face: f32, frame: i32) -> gfx.Sprite {
+    let d: i32 = if rules.is_building(kind) { 0 } else { (std.f32.round(face / 0.7853982).to_i32() + 16) % 8 }
+    let f = if frame < art.frames(kind) { frame } else { 0 }
+    a.at.sprites[a.spr[((kind * DIRS + d) * 3 + f).to_u64()].to_u64()]
+}
+
+/// Starts a new match from the setup choices.
+@overflow(wrap)
+fn App.begin(mut a: App) {
+    let f: Vec<i32> = [a.faction]
+    for k in 0i32..a.foes { f.push(if k % 2 == 0 { 1 - a.faction } else { a.faction }) }
+    a.seed = a.seed * 69069 + 12345
+    a.w = sim.World.new(a.seed >> 8, a.map, f, a.level, false)
+    a.fog = Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32)
+    a.ground = Vec.filled<u8>((GW * GH).to_u64(), 0u8)
+    a.ground_row = 0
+    a.acc = 0.0
+    a.sel.clear()
+    for g in 0..a.groups.len() { a.groups[g].clear() }
+    a.ghosts.clear()
+    a.parts.clear()
+    a.beams.clear()
+    a.waves.clear()
+    a.notes.clear()
+    a.pings.clear()
+    a.mode = M_NONE
+    a.drag = false
+    a.paused = false
+    a.over = false
+    a.lesson = 0
+    a.shake = 0.0
+    a.look_at(a.w.players[0].home_x, a.w.players[0].home_y)
+    a.alert_x = a.w.players[0].home_x
+    a.alert_y = a.w.players[0].home_y
+    a.screen = S_GROUND
+}
+
+fn App.look_at(mut a: App, x: f32, y: f32) {
+    a.cam_x = (x - y) * 16.0 + 1280.0 - 320.0
+    a.cam_y = (x + y) * 8.0 - 140.0
+    a.bound_cam()
+}
+
+fn App.bound_cam(mut a: App) {
+    a.cam_x = std.f32.clamp(a.cam_x, 0.0, (GW - gfx.W).to_f32())
+    a.cam_y = std.f32.clamp(a.cam_y, -40.0, (GH - (BOTTOM - TOP) + 40).to_f32())
+}
+
+/// Screen position of a point in the world.
+@inline
+fn App.project(a: App, x: f32, y: f32, z: f32) -> (i32, i32) {
+    (
+        std.f32.floor((x - y) * 16.0 + 1280.0 - a.cam_x).to_i32(),
+        std.f32.floor((x + y) * 8.0 - z * 19.6 - a.cam_y).to_i32() + TOP,
+    )
+}
+
+/// Ground position under a screen pixel, in tiles.
+fn App.unproject(a: App, sx: i32, sy: i32) -> (f32, f32) {
+    let u = (a.cam_x + sx.to_f32() - 1280.0) / 16.0
+    let v = (a.cam_y + (sy - TOP).to_f32()) / 8.0
+    ((u + v) * 0.5, (v - u) * 0.5)
+}
+
+fn App.say(mut a: App, text: str, ramp: i32) {
+    for n in a.notes { if n.text == text && n.life > 3.0 { return } }
+    if a.notes.len() >= 5 { let _ = a.notes.remove(0) ?? Note { text: "", life: 0.0, ramp: 0 } }
+    a.notes.push(Note { text: text.clone(), life: 5.0, ramp })
+}
+
+fn App.sfx(mut a: App, id: i32, x: f32, y: f32, gain: f32) {
+    // Quieter and panned with distance from the middle of the screen.
+    let (sx, sy) = a.project(x, y, 0.0)
+    let dx = (sx - 320).to_f32() / 320.0
+    let dy = (sy - 146).to_f32() / 200.0
+    let d = std.f32.sqrt(dx * dx + dy * dy)
+    if d > 2.6 { return }
+    let pitch = 0.94 + a.rnd() * 0.12
+    a.syn.play(id, gain / (1.0 + d * d * 1.4), std.f32.clamp(dx * 0.7, -1.0, 1.0), pitch)
+}
+
+fn App.beep(mut a: App, id: i32) { a.syn.play(id, 0.6, 0.0, 1.0) }
+
+/// Advances and draws one frame.
+pub fn App.frame(mut a: App, ms: f32) {
+    a.dt = std.f32.clamp(ms / 1000.0, 0.0, 0.2)
+    a.t += a.dt
+    let pulse: f32 = if a.screen == S_PLAY { a.w.pulse / 100.0 } else { 0.25 }
+    a.beat_phase += a.dt * (0.75 + pulse * 1.25)
+    if a.beat_phase >= 1.0 { a.beat_phase -= 1.0 }
+    let p = a.beat_phase
+    a.beat = std.f32.exp(-p * 9.0) + (if p > 0.28 { 0.6 * std.f32.exp((0.28 - p) * 9.0) } else { 0.0 })
+    a.syn.volume(a.music, a.sound)
+    a.fb.unclip()
+    match a.screen {
+        S_LOAD => a.draw_load()
+        S_TITLE => a.draw_title()
+        S_SETUP => a.draw_setup()
+        S_HELP => a.draw_help()
+        S_CODEX => a.draw_codex()
+        S_GROUND => a.draw_ground_load()
+        S_PLAY => a.play_frame()
+        _ => a.draw_end()
+    }
+    a.fb.unclip()
+    a.fb.animate(a.t, a.beat, pulse)
+    a.click = false
+}
+
+fn App.play_frame(mut a: App) {
+    if !a.paused {
+        let pace: f32 = match a.speed { 0 => 0.7, 1 => 1.0, _ => 1.5 }
+        a.acc += a.dt * pace * rules.TPS.to_f32()
+        let steps: i32 = 0
+        while a.acc >= 1.0 && steps < 8 {
+            a.w.step()
+            a.acc -= 1.0
+            steps += 1
+            a.drain()
+            if a.w.winner >= 0 { break }
+        }
+        if steps == 8 { a.acc = 0.0 }
+        a.scroll()
+        a.step_effects()
+        a.teach()
+    }
+    a.syn.mood(a.w.players[0].faction, a.w.pulse / 100.0, a.w.tick - a.w.players[0].alarm < 300)
+    a.prune()
+    a.draw_world()
+    a.draw_hud()
+    if a.w.winner >= 0 && !a.over {
+        a.over = true
+        a.syn.play(if a.w.winner == 0 { audio.VICTORY } else { audio.DEFEAT }, 0.9, 0.0, 1.0)
+        a.screen = S_END
+        a.back = S_TITLE
+    }
+}
+
+/// Forgets dead units in the selection and control groups.
+fn App.prune(mut a: App) {
+    let keep: Vec<u32> = []
+    for r in a.sel { if a.w.find(r).is_some() { keep.push(r) } }
+    a.sel = keep
+}
+
+fn App.scroll(mut a: App) {
+    let v = a.dt * 560.0
+    let dx: f32 = 0.0
+    let dy: f32 = 0.0
+    if a.arrows[0] { dx -= v }
+    if a.arrows[1] { dy -= v }
+    if a.arrows[2] { dx += v }
+    if a.arrows[3] { dy += v }
+    if !a.touch && !a.away && !a.pan && !a.drag {
+        if a.mx <= 2 { dx -= v }
+        if a.mx >= gfx.W - 3 { dx += v }
+        if a.my <= 2 { dy -= v }
+        if a.my >= gfx.H - 3 { dy += v }
+    }
+    if dx != 0.0 || dy != 0.0 {
+        a.cam_x += dx
+        a.cam_y += dy * 0.8
+        a.bound_cam()
+    }
+}

@@ -1,0 +1,13 @@
+/// Development build with staged battles, for looking at things. Not part of the game.
+namespace demo
+
+@export("ic_stage")
+pub fn ic_stage(h: u64, scene: i32) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    a.stage(scene)
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    1
+}
+
+@export("ic_demo_root")
+pub fn root(flag: u32) -> u32 { ichor.root(flag) + (if flag == 0x4943_4852 { ic_stage(0, 0) } else { 0 }) }

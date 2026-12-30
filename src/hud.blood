@@ -1,0 +1,461 @@
+/// The frame around the battlefield: resources, pulse, minimap, selection and command card.
+namespace ui
+
+const MAP_X: i32 = 4
+const MAP_Y: i32 = 279
+const CARD_X: i32 = 440
+const CARD_Y: i32 = 283
+
+fn ink(s: i32) -> u8 { gfx.col(gfx.R_TEXT, s) }
+
+/// Position on the battlefield for a pointer on the minimap.
+fn App.on_map(a: App) -> Option<(f32, f32)> {
+    let u = (a.mx - MAP_X - 80).to_f32()
+    let v = (a.my - MAP_Y).to_f32() * 2.0
+    let x = (u + v) * 0.5
+    let y = (v - u) * 0.5
+    let n = sim.N.to_f32()
+    if x < 0.0 || y < 0.0 || x >= n || y >= n { .None } else { .Some((x, y)) }
+}
+
+fn App.inside(a: App, x: i32, y: i32, w: i32, h: i32) -> bool { a.mx >= x && a.my >= y && a.mx < x + w && a.my < y + h }
+
+/// Bone-framed panel.
+fn App.panel(mut a: App, x: i32, y: i32, w: i32, h: i32) {
+    a.fb.grad(x, y, w, h, gfx.R_PANEL, 3.4, 1.0)
+    a.fb.frame(x, y, w, h, 0)
+    a.fb.frame(x + 1, y + 1, w - 2, h - 2, gfx.col(gfx.R_BONE, 2))
+    a.fb.rect(x + 1, y + 1, w - 2, 1, gfx.col(gfx.R_BONE, 4))
+    a.fb.rect(x + 1, y + 1, 1, h - 2, gfx.col(gfx.R_BONE, 3))
+    for k in 0i32..4 {
+        let cx = if k % 2 == 0 { x + 2 } else { x + w - 5 }
+        let cy = if k < 2 { y + 2 } else { y + h - 5 }
+        a.fb.rect(cx, cy, 3, 3, gfx.col(gfx.R_GOLD, 3))
+        a.fb.dot(cx, cy, gfx.col(gfx.R_GOLD, 6))
+        a.fb.dot(cx + 2, cy + 2, gfx.col(gfx.R_GOLD, 1))
+    }
+}
+
+/// A push button. Answers whether it was clicked.
+fn App.button(mut a: App, x: i32, y: i32, w: i32, h: i32, label: str, on: bool) -> bool {
+    let hot = a.inside(x, y, w, h)
+    a.fb.grad(x, y, w, h, if on { gfx.R_BLOOD } else { gfx.R_PANEL }, if hot { 4.6 } else { 3.4 }, if hot { 2.4 } else { 1.2 })
+    a.fb.frame(x, y, w, h, 0)
+    a.fb.frame(x + 1, y + 1, w - 2, h - 2, gfx.col(gfx.R_BONE, if hot { 5 } else { 3 }))
+    a.fb.text_mid(label, x + w / 2, y + h / 2 - 4, ink(if hot || on { 7 } else { 5 }))
+    if hot && a.click { a.click = false; a.beep(audio.CLICK); return true }
+    false
+}
+
+/// A drop of Ichor or a bead of Mark.
+fn App.gemstone(mut a: App, x: i32, y: i32, ramp: i32) {
+    for j in 0i32..7 {
+        let r = if j < 4 { j / 2 + 1 } else { 6 - j }
+        for i in -r..=r { a.fb.dot(x + 3 + i, y + j, gfx.col(ramp, 6 - j / 2 - (if i > 0 { 1 } else { 0 }))) }
+    }
+    a.fb.dot(x + 2, y + 3, gfx.col(gfx.R_WHITE, 7))
+}
+
+fn App.house(mut a: App, x: i32, y: i32) {
+    for j in 0i32..3 { a.fb.rect(x + 3 - j, y + j, 1 + j * 2, 1, gfx.col(gfx.R_BONE, 6)) }
+    a.fb.rect(x + 1, y + 3, 5, 4, gfx.col(gfx.R_BONE, 4))
+    a.fb.rect(x + 3, y + 5, 1, 2, 0)
+}
+
+fn App.draw_hud(mut a: App) {
+    a.draw_notes()
+    a.draw_lesson()
+    a.draw_top()
+    a.panel(0, BOTTOM, gfx.W, gfx.H - BOTTOM)
+    a.draw_minimap()
+    a.draw_selection()
+    a.draw_card()
+    a.draw_pointer()
+    if a.paused { a.draw_pause() }
+}
+
+fn App.draw_top(mut a: App) {
+    let p = a.w.players[0]
+    let ichor = p.ichor
+    let mark = p.mark
+    let used = p.used
+    let cap = p.cap
+    a.fb.grad(0, 0, gfx.W, TOP, gfx.R_PANEL, 3.4, 1.4)
+    a.fb.rect(0, TOP - 1, gfx.W, 1, gfx.col(gfx.R_BONE, 3))
+    a.gemstone(6, 3, gfx.R_LIQUID)
+    let _ = a.fb.text("$ichor", 17, 3, ink(7))
+    a.gemstone(62, 3, gfx.R_MARK)
+    let _ = a.fb.text("$mark", 73, 3, ink(7))
+    a.house(118, 3)
+    let _ = a.fb.text("$used/$cap", 129, 3, if used >= cap { gfx.col(gfx.R_FIRE, 6) } else { ink(7) })
+    a.draw_ecg(196, 1, 200)
+    let s = a.w.tick / rules.TPS
+    let sec = s % 60
+    a.fb.text_right("${s / 60}:${if sec < 10 { "0" } else { "" }}$sec", 470, 3, ink(5))
+    if a.power_ready() {
+        let left = a.w.players[0].power_cd / rules.TPS + 1
+        let state = a.w.power_state(0)
+        let name = rules.power_name(p.faction)
+        if a.button(476, 0, 92, TOP - 1, if state == sim.NOT_READY { "$name ${left}s" } else { "$name (V)" }, state == sim.OK) { a.run_cmd(Cmd { act: A_POWER, why: state }) }
+    }
+    if a.button(572, 0, 66, TOP - 1, "Menü (Esc)", false) { a.paused = true; a.mode = M_NONE }
+}
+
+fn App.power_ready(a: App) -> bool { a.w.has(0, rules.B_TECH) }
+
+/// The heartbeat of the god as a scrolling trace. Its height and pace follow the pulse.
+fn App.draw_ecg(mut a: App, x: i32, y: i32, w: i32) {
+    let pulse = a.w.pulse
+    a.fb.rect(x, y, w, 12, gfx.col(gfx.R_BASE, 0))
+    a.fb.frame(x, y, w, 12, gfx.col(gfx.R_BONE, 2))
+    let ramp: i32 = if pulse < 25.0 { gfx.R_GREEN } else if pulse < 50.0 { gfx.R_GOLD } else if pulse < 75.0 { gfx.R_ORANGE } else { gfx.R_BLOOD }
+    let tw = w - 66
+    let amp = 2.0 + pulse * 0.035
+    let period = 46.0 - pulse * 0.26
+    let last = y + 7
+    for i in 0i32..tw {
+        let ph = ((tw - i).to_f32() / period + a.beat_phase + 40.0)
+        let f = 1.0 - (ph - std.f32.floor(ph))
+        let v: f32 = if f < 0.06 { f / 0.06 } else if f < 0.12 { 1.0 - (f - 0.06) / 0.06 * 1.7 } else if f < 0.17 { -0.7 + (f - 0.12) / 0.05 * 0.7 } else if f > 0.3 && f < 0.42 { 0.35 * std.f32.sin((f - 0.3) / 0.12 * std.f32.PI) } else { 0.0 }
+        let py = std.num.clamp(y + 7 - (v * amp).to_i32(), y + 1, y + 10)
+        a.fb.line(x + 2 + i, last, x + 2 + i, py, gfx.col(ramp, 3 + i * 4 / tw))
+        last = py
+    }
+    // Thresholds at 25, 50, 75 and 100.
+    let bx = x + tw + 4
+    let _ = a.fb.text("Puls ${pulse.to_i32()}", bx + 1, y + 2, gfx.col(ramp, 6))
+    let _ = std.num.max(bx, 0)
+    let fill = (pulse * 0.01 * (w - 2).to_f32()).to_i32()
+    a.fb.rect(x + 1, y + 10, fill, 1, gfx.col(ramp, 6))
+    for k in 1i32..4 { a.fb.rect(x + w * k / 4, y + 9, 1, 2, gfx.col(gfx.R_WHITE, 5)) }
+    if a.inside(x, y, w, 12) { a.tip(x, 16, "Puls des toten Gottes", "Jeder Abbau hebt ihn. Bei 25, 50 und 75 jagen Antikörper den gierigsten Spieler. Bei 100 schlägt das Herz.", 0, 0) }
+}
+
+fn App.draw_minimap(mut a: App) {
+    for j in 0i32..80 {
+        for i in 0i32..160 {
+            let u = (i - 80).to_f32() + 0.5
+            let v = (j * 2).to_f32() + 1.0
+            let x = std.f32.floor((u + v) * 0.5).to_i32()
+            let y = std.f32.floor((v - u) * 0.5).to_i32()
+            if !sim.inside(x, y) { continue }
+            let k = sim.at(x, y)
+            let see = a.w.vis[k]
+            let c: u8 = if see == 0 { gfx.col(gfx.R_BASE, 1) } else {
+                match a.w.tiles[k] {
+                    1 => gfx.col(gfx.R_LIQUID, 4)
+                    2 => gfx.col(gfx.R_GROUND_C, 4)
+                    3 => gfx.col(gfx.R_VEIN, 6)
+                    _ => gfx.col(gfx.R_GROUND_A, if see == 2 { 3 } else { 2 })
+                }
+            }
+            a.fb.dot(MAP_X + i, MAP_Y + j, if see == 1 { gfx.darker(c, 1) } else { c })
+        }
+    }
+    for k in a.w.wells {
+        if a.w.vis[sim.at(k.0, k.1)] == 0 { continue }
+        let (px, py) = map_px(k.0.to_f32() + 1.0, k.1.to_f32() + 1.0)
+        a.fb.rect(px - 1, py, 2, 1, gfx.col(gfx.R_MARK, 6))
+    }
+    for g in a.ghosts { let (px, py) = map_px(g.x, g.y); a.fb.rect(px - 1, py - 1, 3, 2, gfx.col(team(g.owner), 5)) }
+    for e in a.w.ents {
+        if !e.live || !a.shows(e) { continue }
+        let (px, py) = map_px(e.x, e.y)
+        if rules.is_building(e.kind) { a.fb.rect(px - 1, py - 1, 3, 2, gfx.col(team(e.owner), 5)) } else { a.fb.rect(px, py, 2, 1, gfx.col(team(e.owner), 7)) }
+    }
+    for p in a.pings {
+        let (px, py) = map_px(p.x, p.y)
+        let r = 2 + (p.life * 9.0).to_i32() % 9
+        a.fb.ring(px, py, r, r / 2 + 1, gfx.col(p.ramp, 6))
+    }
+    let x = MAP_X + (a.cam_x / 16.0).to_i32()
+    let y = MAP_Y + (a.cam_y / 16.0).to_i32()
+    a.fb.clip(MAP_X, MAP_Y, MAP_X + 161, MAP_Y + 80)
+    a.fb.frame(x, y, 40, 17, gfx.col(gfx.R_WHITE, 7))
+    a.fb.unclip()
+    if a.held && !a.drag && a.mode == M_NONE && !a.paused && a.on_map() is .Some(p) { a.look_at(p.0, p.1) }
+}
+
+fn map_px(x: f32, y: f32) -> (i32, i32) { (MAP_X + 80 + (x - y).to_i32(), MAP_Y + ((x + y) * 0.5).to_i32()) }
+
+/// Icon of a unit or building in a box.
+fn App.icon(mut a: App, kind: i32, x: i32, y: i32, w: i32, h: i32, light: i32, owner: i32) {
+    let s = a.sprite(kind, 0.7854, 0)
+    a.fb.blit_fit(a.at.px, s, x, y, w, h, team(owner), light)
+}
+
+fn App.draw_selection(mut a: App) {
+    let x: i32 = 172
+    let y = BOTTOM + 6
+    a.fb.rect(x - 4, y - 2, 264, 74, gfx.col(gfx.R_BASE, 0))
+    a.fb.frame(x - 4, y - 2, 264, 74, gfx.col(gfx.R_BONE, 2))
+    if a.sel.len() == 0 {
+        let idle: i32 = 0
+        for e in a.w.ents { if e.live && e.owner == 0 && rules.is_worker(e.kind) && e.order == sim.O_IDLE { idle += 1 } }
+        let _ = a.fb.text(rules.faction_name(a.w.players[0].faction), x + 4, y + 4, gfx.col(gfx.R_PLAYER, 6))
+        let _ = a.fb.text("Waffen ${a.w.players[0].weapon}/2   Panzerung ${a.w.players[0].armor}/2", x + 4, y + 18, ink(4))
+        let _ = a.fb.text("Karte: ${rules.map_name(a.w.map)}", x + 4, y + 30, ink(4))
+        if idle > 0 && a.button(x + 4, y + 48, 150, 16, "$idle Arbeiter ohne Auftrag (Tab)", true) { a.next_idle() }
+        return
+    }
+    if a.sel.len() > 1 { a.draw_group(x, y); return }
+    let .Some(i) = a.w.find(a.sel[0]) else { return }
+    let e = a.w.ents[i]
+    let d = rules.def(e.kind)
+    a.fb.grad(x, y + 2, 56, 56, gfx.R_PANEL, 1.0, 3.0)
+    a.fb.frame(x, y + 2, 56, 56, gfx.col(gfx.R_BONE, 3))
+    a.icon(e.kind, x + 4, y + 5, 48, 50, 0, e.owner)
+    let c: i32 = if e.hp * 3 > d.hp * 2 { gfx.R_GREEN } else if e.hp * 3 > d.hp { gfx.R_GOLD } else { gfx.R_BLOOD }
+    a.fb.text_mid("${e.hp}/${d.hp}", x + 28, y + 61, gfx.col(c, 6))
+    let tx = x + 64
+    let _ = a.fb.text(rules.name(e.kind), tx, y + 1, gfx.col(team(e.owner), 6))
+    if e.owner != 0 {
+        let who: str = if e.owner == sim.BODY { "Der Körper" } else { rival(e.owner, a.w.players[e.owner.to_u64()].faction) }
+        a.fb.text_right(who, x + 256, y + 1, ink(4))
+    }
+    if !e.done {
+        let _ = a.fb.text("Im Bau: ${e.built * 100 / std.num.max(d.secs * rules.TPS, 1)} %", tx, y + 18, ink(6))
+        a.progress(tx, y + 30, 180, e.built, d.secs * rules.TPS)
+        return
+    }
+    if e.owner == 0 && a.w.queues[i].len() > 0 { a.draw_queue(i, tx, y); return }
+    if d.dmg > 0 {
+        let up = if e.owner < sim.BODY { a.w.players[e.owner.to_u64()].weapon } else { 0 }
+        let dmg = d.dmg * (100 + up * 15) / 100
+        let rate = 300 / std.num.max(d.cd, 1)
+        let plate = d.armor + (if e.owner < sim.BODY && !rules.is_building(e.kind) { a.w.players[e.owner.to_u64()].armor } else { 0 })
+        let _ = a.fb.text("Schaden $dmg   Takt ${rate / 10},${rate % 10}/s   Panzerung $plate", tx, y + 12, ink(5))
+        if d.bonus > 0 {
+            let vs: str = match d.bonus_vs { 1 => "leichte Ziele", 2 => "schwere Ziele", _ => "Gebäude" }
+            let _ = a.fb.text("+${d.bonus} gegen $vs", tx, y + 22, gfx.col(gfx.R_GOLD, 5))
+        }
+    } else if rules.building_role(e.kind) == rules.B_SUPPLY || rules.building_role(e.kind) == rules.B_HQ {
+        let _ = a.fb.text("Versorgung +${d.supply}", tx, y + 14, ink(5))
+    }
+    let _ = a.fb.text_wrap(rules.lore(e.kind), tx, y + (if d.bonus > 0 { 33 } else { 27 }), 192, ink(3))
+}
+
+fn App.progress(mut a: App, x: i32, y: i32, w: i32, v: i32, full: i32) {
+    a.fb.rect(x, y, w, 7, gfx.col(gfx.R_PANEL, 1))
+    a.fb.frame(x, y, w, 7, gfx.col(gfx.R_BONE, 2))
+    let k = (w - 2) * std.num.min(v, full) / std.num.max(full, 1)
+    a.fb.grad(x + 1, y + 1, k, 5, gfx.R_GOLD, 6.0, 3.0)
+}
+
+fn App.draw_queue(mut a: App, i: u64, x: i32, y: i32) {
+    let q = a.w.queues[i].clone()
+    let _ = a.fb.text(if q[0] == sim.R_WEAPON { "Forscht: Waffen" } else if q[0] == sim.R_ARMOR { "Forscht: Panzerung" } else { "Bildet aus: ${rules.name(q[0])}" }, x, y + 14, ink(6))
+    a.progress(x, y + 26, 180, a.w.ents[i].work, a.w.job_ticks(i))
+    for k in 0..q.len() {
+        let bx = x + k.to_i32() * 30
+        a.fb.grad(bx, y + 40, 27, 27, gfx.R_PANEL, 1.4, 3.0)
+        a.fb.frame(bx, y + 40, 27, 27, gfx.col(gfx.R_BONE, if k == 0 { 5 } else { 2 }))
+        if q[k] < 100 { a.icon(q[k], bx + 2, y + 42, 23, 23, 0, 0) } else { a.glyph(if q[k] == sim.R_WEAPON { 20 } else { 21 }, bx + 13, y + 53, 6) }
+    }
+}
+
+fn App.draw_group(mut a: App, x: i32, y: i32) {
+    let n = a.sel.len()
+    let cell: i32 = if n <= 16 { 32 } else { 21 }
+    let row: i32 = 256 / cell
+    let max = if n <= 16 { 16 } else { 36 }
+    for k in 0..std.num.min(n, max) {
+        let .Some(i) = a.w.find(a.sel[k]) else { continue }
+        let e = a.w.ents[i]
+        let bx = x + k.to_i32() % row * cell
+        let by = y + k.to_i32() / row * (if cell == 32 { 35 } else { 23 })
+        let h: i32 = if cell == 32 { 34 } else { 22 }
+        let hot = a.inside(bx, by, cell - 1, h - 1)
+        a.fb.grad(bx, by, cell - 1, h - 1, gfx.R_PANEL, 1.4, if hot { 4.5 } else { 3.0 })
+        a.icon(e.kind, bx + 1, by + 1, cell - 3, h - 5, 0, 0)
+        let full = rules.def(e.kind).hp
+        let c: i32 = if e.hp * 3 > full * 2 { gfx.R_GREEN } else if e.hp * 3 > full { gfx.R_GOLD } else { gfx.R_BLOOD }
+        a.fb.rect(bx + 1, by + h - 4, (cell - 3) * std.num.max(e.hp, 0) / full, 2, gfx.col(c, 5))
+        if hot && a.click { a.click = false; a.sel = [a.sel[k]]; return }
+    }
+    if n > max { a.fb.text_right("+${n - max}", x + 256, y + 62, ink(7)) }
+}
+
+/// Pictograms for commands without a sprite.
+fn App.glyph(mut a: App, id: i32, x: i32, y: i32, s: i32) {
+    match id {
+        1 => { // crosshair
+            let c = gfx.col(gfx.R_BLOOD, 6)
+            a.fb.ring(x, y, 8, 8, c)
+            a.fb.line(x - 11, y, x - 4, y, c); a.fb.line(x + 4, y, x + 11, y, c)
+            a.fb.line(x, y - 11, x, y - 4, c); a.fb.line(x, y + 4, x, y + 11, c)
+            a.fb.rect(x - 1, y - 1, 3, 3, gfx.col(gfx.R_FIRE, 7))
+        }
+        2 => { a.fb.rect(x - 7, y - 7, 14, 14, gfx.col(gfx.R_BLOOD, 4)); a.fb.frame(x - 7, y - 7, 14, 14, gfx.col(gfx.R_BLOOD, 6)) }
+        3 => { // shield
+            for j in 0i32..18 { let r = if j < 9 { 8 } else { 17 - j }; a.fb.rect(x - r, y - 9 + j, r * 2 + 1, 1, gfx.col(gfx.R_STEEL, 5 - j / 5)) }
+            a.fb.rect(x, y - 7, 1, 12, gfx.col(gfx.R_GOLD, 6)); a.fb.rect(x - 4, y - 3, 9, 1, gfx.col(gfx.R_GOLD, 6))
+        }
+        4 => { // two arrows
+            let c = gfx.col(gfx.R_TEAL, 6)
+            a.fb.line(x - 10, y - 4, x + 9, y - 4, c); a.fb.line(x + 9, y - 4, x + 5, y - 8, c); a.fb.line(x + 9, y - 4, x + 5, y, c)
+            a.fb.line(x + 10, y + 5, x - 9, y + 5, c); a.fb.line(x - 9, y + 5, x - 5, y + 1, c); a.fb.line(x - 9, y + 5, x - 5, y + 9, c)
+        }
+        8 => { let c = gfx.col(gfx.R_BLOOD, 6); for k in 0i32..3 { a.fb.line(x - 7 + k, y - 7, x + 5 + k, y + 7, c); a.fb.line(x + 5 + k, y - 7, x - 7 + k, y + 7, c) } }
+        20 => { // sword
+            let c = gfx.col(gfx.R_STEEL, 6)
+            a.fb.line(x - s, y + s, x + s, y - s, c); a.fb.line(x - s + 1, y + s, x + s + 1, y - s, gfx.col(gfx.R_STEEL, 4))
+            a.fb.line(x - s, y + 1, x - 1, y + s, gfx.col(gfx.R_GOLD, 6))
+        }
+        21 => { // breastplate
+            for j in 0i32..s * 2 { let r = if j < s { s } else { s - (j - s) / 2 }; a.fb.rect(x - r, y - s + j, r * 2, 1, gfx.col(gfx.R_STEEL, 6 - j * 4 / (s * 2))) }
+            a.fb.rect(x - 2, y - s, 4, 3, 0)
+        }
+        30 => { for k in 0i32..8 { let g = k.to_f32() * 0.7854; a.fb.line(x + (std.f32.cos(g) * 5.0).to_i32(), y + (std.f32.sin(g) * 5.0).to_i32(), x + (std.f32.cos(g) * 11.0).to_i32(), y + (std.f32.sin(g) * 11.0).to_i32(), gfx.col(gfx.R_GOLD, 6)) }; a.fb.disc(x, y, 3, gfx.col(gfx.R_GOLD, 7), 16) }
+        31 => { for k in 0i32..3 { a.fb.line(x - 9 + k * 6, y - 10, x - 3 + k * 5, y + 3 + k * 2, gfx.col(gfx.R_FIRE, 6 - k)); a.fb.disc(x - 3 + k * 5, y + 4 + k * 2, 2, gfx.col(gfx.R_IRON, 5), 16) } }
+        _ => {}
+    }
+}
+
+fn App.draw_card(mut a: App) {
+    let card = a.card()
+    for k in 0..10 {
+        let x = CARD_X + k.to_i32() % 5 * 39
+        let y = CARD_Y + k.to_i32() / 5 * 37
+        let c = card[k]
+        if c.act == A_NONE {
+            a.fb.rect(x, y, 37, 35, gfx.col(gfx.R_PANEL, 1))
+            a.fb.frame(x, y, 37, 35, gfx.col(gfx.R_PANEL, 2))
+            continue
+        }
+        let hot = a.inside(x, y, 37, 35)
+        let off = c.why != sim.OK
+        a.fb.grad(x, y, 37, 35, gfx.R_PANEL, if hot { 3.0 } else { 1.6 }, if hot { 5.4 } else { 3.6 })
+        let armed = a.mode == M_ATTACK && c.act == A_ATTACK || a.mode == M_PATROL && c.act == A_PATROL || a.mode == M_BUILD && c.act == A_BUILD && a.mode_arg == c.arg || a.mode == M_POWER && c.act == A_POWER
+        a.fb.frame(x, y, 37, 35, if armed { gfx.col(gfx.R_GREEN, 6) } else { gfx.col(gfx.R_BONE, if hot { 6 } else { 3 }) })
+        let f = a.w.players[0].faction
+        match c.act {
+            5 => a.icon(rules.building(f, c.arg), x + 2, y + 2, 33, 31, if off { -3 } else { 0 }, 0)
+            6 => a.icon(rules.unit(f, c.arg), x + 3, y + 2, 31, 31, if off { -3 } else { 0 }, 0)
+            7 => a.glyph(if c.arg == sim.R_WEAPON { 20 } else { 21 }, x + 19, y + 18, 9)
+            9 => a.glyph(30 + f, x + 18, y + 18, 9)
+            _ => a.glyph(c.act, x + 18, y + 18, 9)
+        }
+        let _ = a.fb.text(SLOT_NAMES[k], x + 3, y + 3, if off { ink(3) } else { gfx.col(gfx.R_GOLD, 7) })
+        if hot && !a.paused {
+            a.describe(c, SLOT_NAMES[k])
+            if a.click { a.click = false; a.run_cmd(c) }
+        }
+    }
+}
+
+/// Tooltip of a command.
+fn App.describe(mut a: App, c: Cmd, hotkey: str) {
+    let f = a.w.players[0].faction
+    match c.act {
+        1 => a.tip(CARD_X, 0, "Angriff ($hotkey)", "Zum Ziel vorrücken und unterwegs alles bekämpfen.", 0, 0)
+        2 => a.tip(CARD_X, 0, "Halt ($hotkey)", "Alles abbrechen.", 0, 0)
+        3 => a.tip(CARD_X, 0, "Stellung halten ($hotkey)", "Nicht verfolgen, nur schießen, was in Reichweite kommt.", 0, 0)
+        4 => a.tip(CARD_X, 0, "Patrouille ($hotkey)", "Zwischen hier und dem Ziel pendeln.", 0, 0)
+        5 => {
+            let k = rules.building(f, c.arg)
+            let need = rules.building_needs(c.arg)
+            let extra: str = if c.why == sim.NO_TECH { " Benötigt: ${rules.name(rules.building(f, need))}." } else { "" }
+            a.tip(CARD_X, 0, "${rules.name(k)} ($hotkey)", "${rules.role_text(k)}$extra", rules.def(k).ichor, rules.def(k).mark)
+        }
+        6 => {
+            let k = rules.unit(f, c.arg)
+            let d = rules.def(k)
+            let extra: str = if c.why == sim.NO_TECH { " Benötigt: ${rules.name(rules.building(f, rules.B_TECH))}." } else { " Umschalt: fünf auf einmal." }
+            a.tip(CARD_X, 0, "${rules.name(k)} ($hotkey)", "${rules.role_text(k)} Versorgung ${d.supply}.$extra", d.ichor, d.mark)
+        }
+        7 => {
+            let weapon = c.arg == sim.R_WEAPON
+            let level = if weapon { a.w.players[0].weapon } else { a.w.players[0].armor }
+            let cost = if level >= 2 { 0 } else { sim.research_cost(level) }
+            a.tip(CARD_X, 0, "${if weapon { "Waffen" } else { "Panzerung" }} verbessern ($hotkey)", if level >= 2 { "Bereits vollständig erforscht." } else if weapon { "+15 % Schaden für alle Truppen." } else { "+1 Panzerung für alle Truppen." }, cost, cost)
+        }
+        8 => a.tip(CARD_X, 0, "Abbrechen ($hotkey)", "Letzten Auftrag streichen, Kosten zurück.", 0, 0)
+        9 => a.tip(CARD_X, 0, "${rules.power_name(f)} ($hotkey, V)", "${rules.power_text(f)} Abklingzeit 90 s.", 0, rules.PRICE_POWER)
+        _ => {}
+    }
+}
+
+/// A tooltip box; `y` 0 puts it right above the command card.
+fn App.tip(mut a: App, x: i32, y: i32, title: str, body: str, ichor: i32, mark: i32) {
+    let w: i32 = 196
+    let lines = 1 + gfx.text_width(body) / (w - 24)
+    let h = 18 + lines * 10 + (if ichor + mark > 0 { 11 } else { 0 })
+    let ty = if y == 0 { BOTTOM - h - 2 } else { y }
+    a.panel(x, ty, w, h)
+    let _ = a.fb.text(title, x + 7, ty + 5, gfx.col(gfx.R_GOLD, 6))
+    let ny = a.fb.text_wrap(body, x + 7, ty + 16, w - 14, ink(5))
+    if ichor + mark > 0 {
+        let cx = x + 7
+        if ichor > 0 { a.gemstone(cx, ny, gfx.R_LIQUID); cx = a.fb.text("$ichor", cx + 10, ny, if a.w.players[0].ichor < ichor { gfx.col(gfx.R_FIRE, 6) } else { ink(7) }) + 8 }
+        if mark > 0 { a.gemstone(cx, ny, gfx.R_MARK); let _ = a.fb.text("$mark", cx + 10, ny, if a.w.players[0].mark < mark { gfx.col(gfx.R_FIRE, 6) } else { ink(7) }) }
+    }
+}
+
+fn App.draw_notes(mut a: App) {
+    let y: i32 = 256 - a.notes.len().to_i32() * 11
+    for k in 0..a.notes.len() {
+        let life = a.notes[k].life
+        let text = a.notes[k].text
+        let ramp = a.notes[k].ramp
+        a.fb.text_mid(text, 320, y + k.to_i32() * 11, gfx.col(ramp, std.num.min((life * 6.0).to_i32() + 1, 6)))
+    }
+}
+
+/// What the pointer does next, written next to it.
+fn App.draw_pointer(mut a: App) {
+    if a.mode == M_NONE || a.my >= BOTTOM || a.my < TOP { return }
+    let label: str = match a.mode { 1 => "Angriff", 2 => "Patrouille", 3 => rules.name(rules.building(a.w.players[0].faction, a.mode_arg)), _ => rules.power_name(a.w.players[0].faction) }
+    let _ = a.fb.text(label, a.mx + 10, a.my + 8, gfx.col(if a.mode == M_ATTACK { gfx.R_FIRE } else { gfx.R_GREEN }, 6))
+}
+
+// ── First steps ────────────────────────────────────────────────────────────────────────────────
+
+/// Whether step `k` of the introduction is done.
+fn App.learned(a: App, k: i32) -> bool {
+    let p = a.w.players[0]
+    let f = p.faction
+    match k {
+        0 => a.w.count(0, rules.unit(f, rules.U_WORKER), true) >= 8
+        1 => a.w.count(0, rules.building(f, rules.B_SUPPLY), true) >= 1
+        2 => a.w.count(0, rules.building(f, rules.B_BARRACKS), true) >= 1
+        3 => a.w.count(0, rules.building(f, rules.B_WELL), true) >= 1
+        4 => {
+            let n: i32 = 0
+            for e in a.w.ents { if e.live && e.owner == 0 && !rules.is_building(e.kind) && !rules.is_worker(e.kind) { n += 1 } }
+            n >= 8
+        }
+        5 => a.w.has(0, rules.B_FACTORY) || a.w.has(0, rules.B_TECH)
+        _ => false
+    }
+}
+
+fn lesson_text(k: i32, f: i32) -> str {
+    let hq = rules.name(rules.building(f, rules.B_HQ))
+    let worker = rules.name(rules.unit(f, rules.U_WORKER))
+    match k {
+        0 => "Wähle dein Hauptgebäude ($hq, Taste B) und bilde mit Q Arbeiter aus, bis du acht hast."
+        1 => "Wähle einen Arbeiter ($worker) und baue mit W: ${rules.name(rules.building(f, rules.B_SUPPLY))}. Das erhöht deine Versorgung."
+        2 => "Baue mit R: ${rules.name(rules.building(f, rules.B_BARRACKS))}. Dort entstehen deine ersten Truppen."
+        3 => "Setze mit E auf eine goldene Markquelle nahe der Basis: ${rules.name(rules.building(f, rules.B_WELL))}."
+        4 => "Bilde acht Kämpfer aus. Bald weckt der Puls Antikörper, und dein Gegner schläft nicht."
+        5 => "Baue Schwerindustrie (T) oder ein Labor (F) für stärkere Truppen und deine Fraktionskraft."
+        _ => "Ziehe einen Rahmen um deine Truppen, drücke A und klicke auf die feindliche Basis. Zerstöre alle Gebäude!"
+    }
+}
+
+fn App.teach(mut a: App) {
+    while a.lesson < 6 && a.learned(a.lesson) { a.lesson += 1; if a.lessons { a.syn.play(audio.BUILT, 0.35, 0.0, 1.5) } }
+}
+
+/// The adviser may cover a corner of the battlefield; clicks there must not fall through.
+fn App.over_widget(a: App) -> bool { a.lessons && a.inside(4, TOP + 4, 210, 52) }
+
+fn App.draw_lesson(mut a: App) {
+    if !a.lessons { return }
+    a.panel(4, TOP + 4, 210, 52)
+    let _ = a.fb.text("Berater  ${a.lesson + 1}/7", 11, TOP + 9, gfx.col(gfx.R_GOLD, 6))
+    a.fb.text_right("H: ausblenden", 207, TOP + 9, ink(if a.over_widget() { 6 } else { 3 }))
+    let _ = a.fb.text_wrap(lesson_text(a.lesson, a.w.players[0].faction), 11, TOP + 20, 196, ink(6))
+    if a.over_widget() && a.click { a.click = false; a.lessons = false }
+}

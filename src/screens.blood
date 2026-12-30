@@ -1,0 +1,278 @@
+/// Everything outside the battlefield: title, setup, help, codex, loading, pause and the final report.
+namespace ui
+
+/// Stars, and the god adrift among them.
+fn App.space(mut a: App, skull_x: i32, skull_y: i32, light: i32) {
+    a.fb.rect(0, 0, gfx.W, gfx.H, 0)
+    for k in 0i32..260 {
+        let depth = sim.hash2(k, 3, 7)
+        let x = (sim.hash2(k, 1, 7) * 640.0 + a.t * (1.0 + depth * 5.0)).to_i32() % 640
+        let y = (sim.hash2(k, 2, 7) * 360.0).to_i32()
+        let twinkle = std.f32.sin(a.t * (1.0 + depth * 2.0) + k.to_f32())
+        a.fb.dot(x, y, gfx.col(if k % 7 == 0 { gfx.R_ORANGE } else { gfx.R_WHITE }, 1 + (depth * 4.0 + twinkle).to_i32()))
+    }
+    if skull_x > -200 && a.skull < a.at.sprites.len().to_i32() && a.job >= total_jobs() {
+        let bob = (std.f32.sin(a.t * 0.5) * 3.0).to_i32()
+        let s = a.at.sprites[a.skull.to_u64()]
+        // Blood beads drift away from the wound.
+        for k in 0i32..26 {
+            let life = a.t * 0.09 + sim.hash2(k, 4, 9)
+            let f = life - std.f32.floor(life)
+            let x = skull_x + 6 - (f * 190.0).to_i32() + (sim.hash2(k, 5, 9) * 34.0).to_i32()
+            let y = skull_y + bob - 168 - (f * f * 40.0).to_i32() + (std.f32.sin(f * 5.0 + k.to_f32()) * 16.0).to_i32()
+            a.fb.disc(x, y, if k % 3 == 0 { 2 } else { 1 }, gfx.col(gfx.R_VEIN, 7 - (f * 5.0).to_i32()), 16)
+        }
+        a.fb.blit(a.at.px, s, skull_x, skull_y + bob, 0, light, 16)
+        // Something still smoulders behind the eyes, in time with the heart.
+        for e in 0i32..2 {
+            let ex = skull_x + (if e == 0 { -8 } else { 35 })
+            let ey = skull_y + bob - (if e == 0 { 56 } else { 63 })
+            let r = 4 + (a.beat * 5.0).to_i32()
+            a.fb.disc(ex, ey, r + 3, gfx.col(gfx.R_VEIN, 2), 7)
+            a.fb.disc(ex, ey, r, gfx.col(gfx.R_VEIN, 4), 12)
+            a.fb.disc(ex, ey, r / 2, gfx.col(gfx.R_VEIN, 7), 16)
+        }
+    }
+}
+
+/// The game's name in dripping letters.
+fn App.logo(mut a: App, x: i32, y: i32, k: i32) {
+    let _ = a.fb.text_scaled("ICHOR", x + 3, y + 3, 0, k)
+    let _ = a.fb.text_scaled("ICHOR", x + 1, y + 1, gfx.col(gfx.R_VEIN, 1), k)
+    for r in 0i32..7 * k {
+        a.fb.clip(0, y + r, gfx.W, y + r + 1)
+        let s = 7.4 - r.to_f32() * 5.4 / (7 * k).to_f32()
+        for odd in 0i32..2 {
+            if odd == 1 && (r % 2 == 0 || s - std.f32.floor(s) < 0.5) { continue }
+            let _ = a.fb.text_scaled("ICHOR", x, y, gfx.col(gfx.R_BLOOD, s.to_i32() + odd), k)
+        }
+    }
+    a.fb.unclip()
+    let w = gfx.text_width("ICHOR") * k
+    for d in 0i32..9 {
+        let at = x + (sim.hash2(d, 8, 3) * w.to_f32()).to_i32()
+        let run = a.t * (0.10 + 0.1 * sim.hash2(d, 9, 3)) + sim.hash2(d, 10, 3)
+        let f = run - std.f32.floor(run)
+        let base = y + 7 * k - 1
+        // Only drip where a letter ends.
+        if at < 0 || at >= gfx.W || base < 1 || a.fb.px[((base - 1) * gfx.W + at).to_u64()] >> 3 != gfx.R_BLOOD.to_u8() { continue }
+        let len = (std.f32.min(f * 2.0, 1.0) * 14.0).to_i32()
+        a.fb.rect(at, base, 2, len, gfx.col(gfx.R_BLOOD, 2))
+        if f > 0.5 { let g = (f - 0.5) * 2.0; a.fb.rect(at, base + 14 + (g * g * 120.0).to_i32(), 2, 3, gfx.col(gfx.R_BLOOD, 4)) }
+    }
+}
+
+fn App.draw_load(mut a: App) {
+    // A few sprites per frame keep the page alive; the bar shows how many are done.
+    for _ in 0..4 { if !a.load_step() { a.screen = S_TITLE; break } }
+    a.space(-999, 0, 0)
+    a.logo(222, 120, 7)
+    let k = a.job * 240 / total_jobs()
+    a.fb.frame(199, 210, 242, 10, gfx.col(gfx.R_BONE, 4))
+    a.fb.grad(200, 211, k, 8, gfx.R_BLOOD, 6.5, 3.0)
+    let text: str = if a.job < 100 { "Reliquien werden geweiht ..." } else if a.job < 200 { "Schrott wird verschweißt ..." } else { "Antikörper werden kultiviert ..." }
+    a.fb.text_mid(text, 320, 228, ink(5))
+    a.syn.mood(0, 0.1, false)
+}
+
+fn App.draw_title(mut a: App) {
+    a.space(170, 296, 0)
+    a.logo(338, 44, 9)
+    a.fb.text_mid("Krieg auf dem Leichnam eines Gottes", 468, 122, ink(6))
+    let x: i32 = 383
+    if a.button(x, 156, 170, 24, "Gefecht", true) { a.screen = S_SETUP }
+    if a.button(x, 186, 170, 24, "Anleitung", false) { a.back = S_TITLE; a.screen = S_HELP }
+    if a.button(x, 216, 170, 24, "Kodex", false) { a.back = S_TITLE; a.screen = S_CODEX }
+    a.volume_rows(x, 252)
+    a.fb.text_right("Geschrieben in Blood", 632, 346, ink(3))
+    a.syn.mood(0, 0.25, false)
+}
+
+/// Two rows of volume steps for music and effects.
+fn App.volume_rows(mut a: App, x: i32, y: i32) {
+    for r in 0i32..2 {
+        let v = if r == 0 { a.music } else { a.sound }
+        let _ = a.fb.text(if r == 0 { "Musik" } else { "Effekte" }, x, y + r * 15 + 2, ink(5))
+        for k in 0i32..10 {
+            let bx = x + 50 + k * 12
+            let hot = a.inside(bx, y + r * 15, 12, 13)
+            a.fb.rect(bx, y + r * 15 + 10 - k, 9, k + 2, gfx.col(if k < v { gfx.R_BLOOD } else { gfx.R_PANEL }, if hot { 6 } else { 4 }))
+            if hot && a.click {
+                a.click = false
+                let n = if v == k + 1 { k } else { k + 1 }
+                if r == 0 { a.music = n } else { a.sound = n }
+                a.beep(audio.CLICK)
+            }
+        }
+    }
+}
+
+/// A row of choices. Answers the new choice.
+fn App.choose(mut a: App, x: i32, y: i32, w: i32, label: str, now: i32, names: [str]) -> i32 {
+    let _ = a.fb.text(label, x, y + 5, ink(5))
+    let n = names.len().to_i32()
+    let pick = now
+    for k in 0..names.len() { if a.button(x + 80 + k.to_i32() * (w / n), y, w / n - 4, 18, names[k], now == k.to_i32()) { pick = k.to_i32() } }
+    pick
+}
+
+fn App.draw_setup(mut a: App) {
+    a.space(-999, 0, 0)
+    a.panel(16, 12, 608, 336)
+    a.fb.text_mid("Gefecht", 320, 22, gfx.col(gfx.R_GOLD, 6))
+    for f in 0i32..2 {
+        let x = 30 + f * 294
+        let on = a.faction == f
+        let hot = a.inside(x, 38, 286, 128)
+        a.fb.grad(x, 38, 286, 128, gfx.R_PANEL, if on { 4.0 } else { 2.0 }, if on { 1.4 } else { 0.6 })
+        a.fb.frame(x, 38, 286, 128, if on { gfx.col(gfx.R_GOLD, 6) } else { gfx.col(gfx.R_BONE, if hot { 5 } else { 2 }) })
+        let line: [i32; 5] = [6, 4, 1, 3, 2]
+        for k in 0..5 {
+            let s = a.sprite(rules.unit(f, line[k]), 0.7854, 0)
+            a.fb.blit(a.at.px, s, x + 40 + k.to_i32() * 52, if k == 0 { 82 } else { 96 }, team(0), if on { 0 } else { -1 }, 16)
+        }
+        let _ = a.fb.text(rules.faction_name(f), x + 10, 108, gfx.col(if on { gfx.R_GOLD } else { gfx.R_TEXT }, 6))
+        let _ = a.fb.text_wrap(if f == 0 {
+            "Kirchenstaat in Kathedralpanzern. Ihre Truppen sind teuer, zäh und langsam. Die Litanei heilt und schützt im Gefecht. Für Spieler, die standhalten."
+        } else {
+            "Gürtler-Clans auf Beutezug. Billig, schnell und mit langer Reichweite, aber zerbrechlich. Der Trümmerwurf zerlegt Festungen. Für Spieler, die zuschlagen."
+        }, x + 10, 121, 268, ink(5))
+        if hot && a.click { a.click = false; a.faction = f; a.beep(if f == 0 { audio.YES_S } else { audio.YES_D }) }
+    }
+    a.map = a.choose(30, 178, 498, "Schlachtfeld", a.map, [rules.map_name(0), rules.map_name(1), rules.map_name(2)])
+    let _ = a.fb.text(rules.map_text(a.map), 110, 200, ink(4))
+    a.foes = a.choose(30, 216, 498, "Gegner", a.foes - 1, ["Einer", "Zwei", "Drei"]) + 1
+    a.level = a.choose(30, 242, 498, "Stärke", a.level, [rules.level_name(0), rules.level_name(1), rules.level_name(2)])
+    a.speed = a.choose(30, 268, 498, "Tempo", a.speed, ["Gemächlich", "Normal", "Schnell"])
+    if a.button(30, 316, 110, 22, "Zurück", false) { a.leave() }
+    if a.button(444, 312, 166, 26, "Schlacht beginnen", true) { a.begin() }
+}
+
+fn App.leave(mut a: App) {
+    a.screen = if a.screen == S_SETUP { S_TITLE } else { a.back }
+}
+
+fn App.draw_help(mut a: App) {
+    a.space(-999, 0, 0)
+    a.panel(16, 12, 608, 336)
+    a.fb.text_mid("Anleitung", 320, 22, gfx.col(gfx.R_GOLD, 6))
+    let left: [(str, str); 7] = [
+        ("Ziel", "Zerstöre alle Gebäude deiner Gegner."),
+        ("Ichor", "Kristallisiertes Götterblut. Arbeiter bauen es ab und bringen es zum Hauptgebäude."),
+        ("Mark", "Kommt aus goldenen Quellen. Setze dort eine Förderanlage; der Rest läuft von selbst."),
+        ("Versorgung", "Jede Einheit braucht Platz. Schreine oder Wohntonnen schaffen mehr, bis höchstens 80."),
+        ("Der Puls", "Abbau weckt den Körper. Bei 25, 50 und 75 jagen Antikörper den gierigsten Spieler. Bei 100 schlägt das Herz: Alle Gebäude reißen, der Herzwächter kommt."),
+        ("Poren", "Aus ihnen kriechen die Antikörper. Zerstörte Poren schweigen für immer."),
+        ("Konter", "Panzerjäger gegen schwere Ziele, Nahkämpfer und Skiffs gegen leichte, Belagerung gegen Gebäude."),
+    ]
+    let y: i32 = 40
+    for k in 0..left.len() {
+        let (h, t) = left[k]
+        let _ = a.fb.text(h, 30, y, gfx.col(gfx.R_BLOOD, 6))
+        y = a.fb.text_wrap(t, 96, y, 224, ink(5)) + 5
+    }
+    let keys: [(str, str); 15] = [
+        ("Linksklick", "auswählen, Rahmen ziehen"), ("Doppelklick", "alle gleichen im Bild"), ("Umschalt", "zur Auswahl hinzufügen"),
+        ("Rechtsklick", "bewegen, angreifen, abbauen, reparieren"), ("A + Klick", "Angriff mit Vorrücken"), ("S / D / F", "Halt, Stellung, Patrouille"),
+        ("Q bis G", "Felder der Befehlskarte"), ("V", "Fraktionskraft"), ("Umsch. + 1–9", "Gruppe bilden"), ("1–9", "Gruppe wählen, doppelt: hinspringen"),
+        ("Pfeile, Rand", "Karte bewegen"), ("Mittlere Taste", "Karte ziehen"), ("Leertaste", "zum letzten Angriff"), ("B / Tab", "Basis / untätiger Arbeiter"), ("Esc, P / M", "Pause / Ton"),
+    ]
+    a.fb.rect(332, 40, 1, 262, gfx.col(gfx.R_BONE, 2))
+    for k in 0..keys.len() {
+        let (h, t) = keys[k]
+        let ky = 40 + k.to_i32() * 17
+        let _ = a.fb.text(h, 344, ky, gfx.col(gfx.R_GOLD, 6))
+        let _ = a.fb.text(t, 420, ky, ink(5))
+    }
+    if a.button(30, 320, 110, 20, "Zurück", false) { a.leave() }
+}
+
+fn App.draw_codex(mut a: App) {
+    a.space(-999, 0, 0)
+    a.panel(16, 12, 608, 336)
+    a.fb.text_mid("Kodex", 320, 22, gfx.col(gfx.R_GOLD, 6))
+    for k in 0i32..rules.KINDS {
+        let x = 28 + k % 7 * 38
+        let y = 40 + k / 7 * 52
+        let hot = a.inside(x, y, 36, 50)
+        a.fb.grad(x, y, 36, 50, gfx.R_PANEL, 1.4, if hot || a.codex == k { 5.0 } else { 3.0 })
+        a.fb.frame(x, y, 36, 50, gfx.col(if a.codex == k { gfx.R_GOLD } else { gfx.R_BONE }, if hot || a.codex == k { 6 } else { 2 }))
+        a.icon(k, x + 2, y + 3, 32, 44, 0, if k >= rules.BODY { sim.BODY } else { 0 })
+        if hot && a.click { a.click = false; a.codex = k; a.beep(audio.CLICK) }
+    }
+    let k = a.codex
+    let d = rules.def(k)
+    a.fb.grad(306, 40, 300, 118, gfx.R_PANEL, 0.6, 3.4)
+    a.fb.frame(306, 40, 300, 118, gfx.col(gfx.R_BONE, 3))
+    let owner: i32 = if k >= rules.BODY { sim.BODY } else { 0 }
+    let turn = (a.t * 1.6).to_i32().to_f32() * 0.7854
+    let step: i32 = if art.frames(k) > 1 { match (a.t * 6.0).to_i32() % 4 { 1 => 1, 3 => 2, _ => 0 } } else { 0 }
+    let s = a.sprite(k, turn, step)
+    a.fb.blit(a.at.px, s, 456, if rules.is_building(k) { 120 } else { 116 }, team(owner), 0, 16)
+    let _ = a.fb.text(rules.name(k), 308, 166, gfx.col(gfx.R_GOLD, 6))
+    a.fb.text_right(if k >= rules.BODY { "Der Körper" } else if rules.is_building(k) { rules.faction_name((k - 14) / 8) } else { rules.faction_name(k / 7) }, 606, 166, ink(4))
+    let _ = a.fb.text(rules.role_text(k), 308, 180, ink(5))
+    let y: i32 = 196
+    let _ = a.fb.text("Leben ${d.hp}   Panzerung ${d.armor}${if d.dmg > 0 { "   Schaden ${d.dmg}   Reichweite ${d.range.to_i32()}" } else { "" }}", 308, y, ink(6))
+    if d.ichor > 0 { let _ = a.fb.text("Kosten: ${d.ichor} Ichor, ${d.mark} Mark, ${d.secs} s", 308, y + 12, ink(6)) }
+    let _ = a.fb.text_wrap(rules.lore(k), 308, y + 32, 296, gfx.col(gfx.R_BONE, 6))
+    let _ = a.fb.text_wrap("Im 29. Jahrhundert treibt jenseits des Neptun der Leichnam eines Gottes. Sein Blut treibt jedes Schiff der Menschheit an. Die Synode nennt ihn heilig, die Drift nennt ihn Rohstoff. Er selbst träumt noch.", 308, y + 78, 296, ink(4))
+    if a.button(30, 320, 110, 20, "Zurück", false) { a.leave() }
+}
+
+fn App.draw_ground_load(mut a: App) {
+    let more = a.paint_ground(64)
+    a.space(-999, 0, 0)
+    a.fb.text_mid(rules.map_name(a.map), 320, 110, gfx.col(gfx.R_GOLD, 6))
+    a.fb.text_mid(rules.map_text(a.map), 320, 126, ink(5))
+    // The map takes shape as a small picture.
+    for j in 0i32..80 {
+        let gy = j * 16
+        if gy >= a.ground_row { break }
+        for i in 0i32..160 { a.fb.dot(240 + i, 150 + j, a.ground[(gy * GW + i * 16).to_u64()]) }
+    }
+    a.fb.text_mid("Der Gott schläft noch.", 320, 246, ink(4))
+    if !more { a.screen = S_PLAY; a.say("Schlage deine Zelte auf, ehe das Herz erwacht.", gfx.R_BONE) }
+}
+
+fn App.draw_pause(mut a: App) {
+    a.fb.dim(0, 0, gfx.W, gfx.H, 2)
+    a.panel(220, 70, 200, 208)
+    a.fb.text_mid("Pause", 320, 80, gfx.col(gfx.R_GOLD, 6))
+    if a.button(240, 98, 160, 22, "Weiter", true) { a.paused = false }
+    if a.button(240, 124, 160, 22, "Anleitung", false) { a.back = S_PLAY; a.screen = S_HELP }
+    if a.button(240, 150, 160, 22, if a.lessons { "Berater ausblenden" } else { "Berater einblenden" }, false) { a.lessons = !a.lessons }
+    a.volume_rows(240, 182)
+    if a.button(240, 222, 160, 22, "Neu beginnen", false) { a.begin() }
+    if a.button(240, 248, 160, 22, "Aufgeben", false) { a.screen = S_TITLE; a.paused = false }
+}
+
+fn App.draw_end(mut a: App) {
+    let won = a.w.winner == 0
+    a.space(if won { 160 } else { 170 }, 300, if won { 0 } else { -2 })
+    a.panel(300, 40, 324, 270)
+    let title: str = if won { "SIEG" } else { "NIEDERLAGE" }
+    let _ = a.fb.text_scaled(title, 462 - gfx.text_width(title), 54, gfx.col(if won { gfx.R_GOLD } else { gfx.R_BLOOD }, 6), 2)
+    let text: str = if won {
+        if a.faction == 0 { "Die Glocken der Basilika läuten. Der Tote gehört der Synode." } else { "Die Laderäume sind voll. Die Drift feiert, bis der Sauerstoff knapp wird." }
+    } else { "Der Gott schließt sich über deinen Ruinen. Er hat dich kaum bemerkt." }
+    let y = a.fb.text_wrap(text, 316, 78, 292, ink(5)) + 8
+    let s = a.w.tick / rules.TPS
+    let _ = a.fb.text("Dauer ${s / 60} min ${s % 60} s   Herzschläge ${a.w.beats}", 316, y, ink(4))
+    y += 18
+    let cols: [(str, i32); 4] = [("Ichor", 470), ("Truppen", 522), ("Siege", 566), ("Verluste", 612)]
+    for k in 0..4 { let (h, cx) = cols[k]; a.fb.text_right(h, cx, y, ink(4)) }
+    for p in 0..a.w.players.len() {
+        let q = a.w.players[p]
+        let ry = y + 16 + p.to_i32() * 18
+        a.fb.rect(314, ry - 3, 300, 15, gfx.col(gfx.R_PANEL, if a.w.winner == p.to_i32() { 3 } else { 1 }))
+        a.fb.rect(316, ry, 8, 8, gfx.col(gfx.R_PLAYER + p.to_i32(), 5))
+        let _ = a.fb.text(if p == 0 { "Du" } else { rival(p.to_i32(), q.faction) }, 330, ry, ink(7))
+        a.fb.text_right("${q.mined}", 470, ry, ink(6))
+        a.fb.text_right("${q.trained}", 522, ry, ink(6))
+        a.fb.text_right("${q.kills}", 566, ry, ink(6))
+        a.fb.text_right("${q.losses}", 612, ry, ink(6))
+    }
+    if a.button(316, 276, 140, 24, "Noch einmal", true) { a.screen = S_SETUP }
+    if a.button(468, 276, 140, 24, "Hauptmenü", false) { a.screen = S_TITLE }
+}

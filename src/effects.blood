@@ -1,0 +1,259 @@
+/// Turns simulation events into sparks, smoke, sounds and messages.
+namespace ui
+
+fn World_seen(a: App, x: f32, y: f32) -> bool {
+    let tx = x.to_i32()
+    let ty = y.to_i32()
+    sim.inside(tx, ty) && a.w.vis[sim.at(tx, ty)] == 2
+}
+
+fn App.puff(mut a: App, p: Part) { if a.parts.len() < 700 { a.parts.push(p) } }
+
+/// A burst of `n` specks.
+fn App.burst(mut a: App, x: f32, y: f32, z: f32, n: i32, ramp: i32, force: f32, life: f32, size: f32) {
+    for _ in 0i32..n {
+        let g = a.rnd() * std.f32.TAU
+        let v = force * (0.3 + a.rnd() * 0.7)
+        let up = force * (0.4 + a.rnd())
+        let l = life * (0.6 + a.rnd() * 0.6)
+        a.puff(Part { x, y, z, vx: std.f32.cos(g) * v, vy: std.f32.sin(g) * v, vz: up, life: l, full: l, ramp, size, grow: 0.0, fall: 6.0 })
+    }
+}
+
+fn App.smoke(mut a: App, x: f32, y: f32, z: f32, n: i32, ramp: i32, size: f32) {
+    for _ in 0i32..n {
+        let l = 0.7 + a.rnd() * 0.8
+        let dx = a.rnd() - 0.5
+        let dy = a.rnd() - 0.5
+        a.puff(Part { x: x + dx * 0.6, y: y + dy * 0.6, z, vx: dx * 0.5, vy: dy * 0.5, vz: 0.7 + a.rnd() * 0.6, life: l, full: l, ramp, size, grow: 3.5, fall: 0.0 })
+    }
+}
+
+fn App.explode(mut a: App, x: f32, y: f32, z: f32, big: f32) {
+    let n = (6.0 * big).to_i32() + 3
+    for _ in 0i32..n {
+        let l = 0.25 + a.rnd() * 0.35
+        let dx = (a.rnd() - 0.5) * big
+        let dy = (a.rnd() - 0.5) * big
+        a.puff(Part { x: x + dx * 0.6, y: y + dy * 0.6, z: z + a.rnd() * 0.4 * big, vx: dx, vy: dy, vz: 0.8, life: l, full: l, ramp: gfx.R_FIRE, size: 3.0 + 3.0 * big, grow: -4.0, fall: 0.0 })
+    }
+    a.burst(x, y, z + 0.2, n, gfx.R_FIRE, 2.0 + big, 0.6, 1.0)
+    a.smoke(x, y, z + 0.3, n / 2 + 1, gfx.R_IRON, 2.0 + 1.5 * big)
+}
+
+fn height(air: bool) -> f32 { if air { 1.7 } else { 0.45 } }
+
+/// Handles everything the last tick has reported.
+fn App.drain(mut a: App) {
+    let list = std.mem.take(mut a.w.events)
+    for e in list { a.show(e) }
+    list.clear()
+    a.w.events = move list
+}
+
+fn App.show(mut a: App, e: sim.Ev) {
+    let mine = e.owner == 0
+    let seen = World_seen(a, e.x, e.y)
+    match e.what {
+        .Shot => {
+            if !seen && !World_seen(a, e.x2, e.y2) { return }
+            let look = rules.def(e.a).shot
+            let z0: f32 = if rules.is_building(e.a) { 1.5 } else { height(e.air) + 0.1 }
+            let dx = e.x2 - e.x
+            let dy = e.y2 - e.y
+            let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.1)
+            let mx = e.x + dx / d * 0.45
+            let my = e.y + dy / d * 0.45
+            if look == rules.P_RAIL {
+                a.beams.push(Beam { x0: mx, y0: my, z0, x1: e.x2, y1: e.y2, z1: height(e.air2), life: 0.16, ramp: gfx.R_TEAL })
+                a.sfx(audio.RAIL, e.x, e.y, 0.5)
+            } else if look == rules.P_BOLT {
+                a.puff(Part { x: mx, y: my, z: z0, vx: 0.0, vy: 0.0, vz: 0.0, life: 0.07, full: 0.07, ramp: gfx.R_FIRE, size: 3.0, grow: 0.0, fall: 0.0 })
+                a.sfx(if rules.def(e.a).dmg > 18 { audio.CANNON } else { audio.BOLT }, e.x, e.y, 0.32)
+            } else if look == rules.P_FLAME {
+                for k in 0i32..7 {
+                    let v = d * 2.6 * (0.75 + 0.07 * k.to_f32())
+                    let l: f32 = 0.38
+                    let s = (a.rnd() - 0.5) * 0.5
+                    a.puff(Part { x: mx, y: my, z: z0, vx: dx / d * v + s, vy: dy / d * v - s, vz: 0.1, life: l, full: l, ramp: gfx.R_FIRE, size: 1.5, grow: 7.0, fall: 0.0 })
+                }
+                a.sfx(audio.FLAME, e.x, e.y, 0.45)
+            } else if look == rules.P_SHELL {
+                a.explode(mx, my, z0, 0.4)
+                a.sfx(audio.MORTAR, e.x, e.y, 0.7)
+            } else if look == rules.P_ACID {
+                a.sfx(audio.SPIT, e.x, e.y, 0.4)
+            } else {
+                a.burst(e.x2, e.y2, height(e.air2), 3, gfx.R_WHITE, 1.2, 0.2, 1.0)
+                a.sfx(audio.BLADE, e.x, e.y, 0.35)
+            }
+        }
+        .Hit => {
+            if !seen { return }
+            let ramp: i32 = if e.a == rules.P_ACID { gfx.R_GREEN } else { gfx.R_FIRE }
+            a.burst(e.x, e.y, height(e.air), 2, ramp, 1.3, 0.25, 1.0)
+        }
+        .Blast => {
+            if !seen { return }
+            if e.a == rules.P_SHELL {
+                a.explode(e.x, e.y, 0.1, 1.0)
+                a.stain(e.x, e.y, 0.9, -1, 2)
+                a.sfx(audio.BOOM, e.x, e.y, 0.7)
+            } else {
+                a.burst(e.x, e.y, 0.2, 6, gfx.R_GREEN, 1.6, 0.4, 1.0)
+            }
+        }
+        .Death => {
+            if !seen { return }
+            let d = rules.def(e.a)
+            if e.owner == sim.BODY {
+                a.burst(e.x, e.y, 0.4, 10, gfx.R_PALE, 2.0, 0.6, 2.0)
+                a.stain(e.x, e.y, d.radius * 2.0, gfx.R_VIOLET, 1)
+                a.sfx(audio.SQUELCH, e.x, e.y, 0.5)
+            } else if d.class == rules.HEAVY || d.air || rules.unit_role(e.a) == rules.U_FAST && e.a > 6 {
+                a.explode(e.x, e.y, height(e.air) - 0.3, 1.1)
+                a.stain(e.x, e.y, 0.8, -1, 2)
+                a.sfx(audio.BOOM, e.x, e.y, 0.7)
+            } else {
+                a.burst(e.x, e.y, 0.4, 9, gfx.R_BLOOD, 1.7, 0.5, 1.0)
+                a.stain(e.x, e.y, 0.45, gfx.R_BLOOD, 1)
+                a.sfx(audio.DEATH, e.x, e.y, 0.4)
+            }
+        }
+        .Collapse => {
+            if seen || mine {
+                for _ in 0..7 { let dx = a.rnd() - 0.5; let dy = a.rnd() - 0.5; a.explode(e.x + dx * 2.4, e.y + dy * 2.4, a.rnd() * 0.8, 1.6) }
+                a.smoke(e.x, e.y, 0.4, 14, gfx.R_IRON, 5.0)
+                a.waves.push(Wave { x: e.x, y: e.y, r: 0.4, speed: 7.0, life: 0.4, full: 0.4, ramp: gfx.R_FIRE })
+                a.stain(e.x, e.y, 2.2, -1, 2)
+                a.sfx(audio.COLLAPSE, e.x, e.y, 1.0)
+                let (sx, sy) = a.project(e.x, e.y, 0.0)
+                if sx > -60 && sx < 700 && sy > -60 && sy < 340 { a.shake = std.f32.max(a.shake, 5.0) }
+            }
+            if mine { a.say("Verloren: ${rules.name(e.a)}", gfx.R_FIRE) }
+        }
+        .Built => {
+            if !mine { return }
+            a.say("Fertiggestellt: ${rules.name(e.a)}", gfx.R_TEXT)
+            a.sfx(audio.BUILT, e.x, e.y, 0.8)
+            a.waves.push(Wave { x: e.x, y: e.y, r: 0.5, speed: 5.0, life: 0.5, full: 0.5, ramp: gfx.R_GOLD })
+        }
+        .Placed => { if mine { a.sfx(audio.PLACE, e.x, e.y, 0.8); a.smoke(e.x, e.y, 0.1, 6, gfx.R_GROUND_C, 3.0) } }
+        .Trained => { if mine { a.sfx(if a.w.players[0].faction == 0 { audio.READY_S } else { audio.READY_D }, e.x, e.y, 0.6) } }
+        .Researched => {
+            if !mine { return }
+            a.say(if e.a == sim.R_WEAPON { "Forschung beendet: Waffen verbessert" } else { "Forschung beendet: Panzerung verbessert" }, gfx.R_GOLD)
+            a.syn.play(audio.BUILT, 0.8, 0.0, 1.3)
+        }
+        .Mined => { if seen { a.burst(e.x, e.y, 0.35, 2, gfx.R_LIQUID, 1.1, 0.35, 1.0); a.sfx(audio.PICK, e.x, e.y, 0.13) } }
+        .Depleted => { if seen { a.burst(e.x, e.y, 0.2, 8, gfx.R_LIQUID, 1.4, 0.5, 1.0) } }
+        .UnderAttack | .WorkerHit => {
+            if !mine { return }
+            a.alert_x = e.x
+            a.alert_y = e.y
+            a.pings.push(Ping { x: e.x, y: e.y, life: 4.0, ramp: gfx.R_BLOOD })
+            let (sx, sy) = a.project(e.x, e.y, 0.0)
+            if sx > 0 && sx < 640 && sy > TOP && sy < BOTTOM { return }
+            a.say(if e.what == .WorkerHit { "Arbeiter werden angegriffen! (Leertaste)" } else if rules.is_building(e.a) { "Unsere Basis wird angegriffen! (Leertaste)" } else { "Truppen unter Beschuss! (Leertaste)" }, gfx.R_BLOOD)
+            a.syn.play(audio.ALARM, 0.7, 0.0, 1.0)
+        }
+        .Stage => {
+            let who: str = if mine { "dich" } else { rival(e.owner, a.w.players[e.owner.to_u64()].faction) }
+            a.say("Der Puls steigt auf ${e.a * 25} – Antikörper jagen $who!", gfx.R_BODY)
+            a.pings.push(Ping { x: e.x, y: e.y, life: 5.0, ramp: gfx.R_BODY })
+            a.syn.play(audio.STIR, 0.8, 0.0, 1.0)
+        }
+        .Heartbeat => {
+            a.say("DAS HERZ SCHLÄGT! Der Herzwächter erwacht.", gfx.R_FIRE)
+            a.shake = 14.0
+            for r in 0i32..3 { a.waves.push(Wave { x: 40.0, y: 40.0, r: 1.0 + r.to_f32() * 3.0, speed: 34.0, life: 1.6, full: 1.6, ramp: gfx.R_VEIN }) }
+            a.syn.play(audio.HEART, 1.0, 0.0, 1.0)
+        }
+        .Litany => {
+            if !seen { return }
+            a.waves.push(Wave { x: e.x, y: e.y, r: 0.3, speed: 6.5, life: 0.75, full: 0.75, ramp: gfx.R_GOLD })
+            for _ in 0..40 {
+                let g = a.rnd() * std.f32.TAU
+                let r = std.f32.sqrt(a.rnd()) * sim.LITANY_RADIUS
+                let l = 0.8 + a.rnd()
+                a.puff(Part { x: e.x + std.f32.cos(g) * r, y: e.y + std.f32.sin(g) * r, z: 0.1, vx: 0.0, vy: 0.0, vz: 1.4, life: l, full: l, ramp: gfx.R_GOLD, size: 1.0, grow: 0.0, fall: 0.0 })
+            }
+            a.sfx(audio.LITANY, e.x, e.y, 1.0)
+        }
+        .Debris => {
+            a.pings.push(Ping { x: e.x, y: e.y, life: 3.0, ramp: gfx.R_ORANGE })
+            if !mine && seen { a.say("Trümmerwurf im Anflug!", gfx.R_ORANGE) }
+            a.sfx(audio.WHISTLE, e.x, e.y, 0.9)
+        }
+        .Defeated => {
+            if mine { return }
+            a.say("${rival(e.owner, a.w.players[e.owner.to_u64()].faction)} ist besiegt.", gfx.R_GOLD)
+        }
+    }
+}
+
+/// Names of the computer commanders.
+pub fn rival(owner: i32, faction: i32) -> str {
+    if faction == rules.SYNODE {
+        match owner { 1 => "Prälat Vorn", 2 => "Äbtissin Ksenia", _ => "Inquisitor Hale" }
+    } else {
+        match owner { 1 => "Käpt'n Ysk", 2 => "Mama Okoro", _ => "Doppel-Dravid" }
+    }
+}
+
+fn App.step_effects(mut a: App) {
+    let dt = a.dt
+    let parts: Vec<Part> = []
+    for p in a.parts {
+        let life = p.life - dt
+        if life <= 0.0 { continue }
+        let z = p.z + p.vz * dt
+        let vz = p.vz - p.fall * dt
+        if z < 0.0 { z = 0.0; vz = -vz * 0.3 }
+        parts.push(Part { x: p.x + p.vx * dt, y: p.y + p.vy * dt, z, vz, life, size: std.f32.max(p.size + p.grow * dt, 0.5), ..p })
+    }
+    a.parts = parts
+    let beams: Vec<Beam> = []
+    for b in a.beams { if b.life > dt { beams.push(Beam { life: b.life - dt, ..b }) } }
+    a.beams = beams
+    let waves: Vec<Wave> = []
+    for v in a.waves { if v.life > dt { waves.push(Wave { life: v.life - dt, r: v.r + v.speed * dt, ..v }) } }
+    a.waves = waves
+    let pings: Vec<Ping> = []
+    for p in a.pings { if p.life > dt { pings.push(Ping { life: p.life - dt, ..p }) } }
+    a.pings = pings
+    let notes: Vec<Note> = []
+    for n in a.notes { if n.life > dt { notes.push(Note { life: n.life - dt, text: n.text.clone(), ramp: n.ramp }) } }
+    a.notes = notes
+    a.shake = std.f32.max(a.shake - dt * 16.0, 0.0)
+    // Shells trail smoke; the Drift's debris burns.
+    for s in a.w.shots {
+        if s.look != rules.P_SHELL || s.dur == 0 { continue }
+        let (x, y, z) = shot_at(s, 0.0)
+        if !World_seen(a, x, y) { continue }
+        let orbital = s.z0 > 5.0
+        let ramp: i32 = if orbital { gfx.R_FIRE } else { gfx.R_STEEL }
+        a.puff(Part { x, y, z, vx: 0.0, vy: 0.0, vz: 0.1, life: 0.35, full: 0.35, ramp, size: if orbital { 2.5 } else { 1.0 }, grow: 3.0, fall: 0.0 })
+    }
+    // Badly damaged buildings smoke and burn.
+    for i in 0..a.w.ents.len() {
+        let e = a.w.ents[i]
+        if !e.live || !e.done || !rules.is_building(e.kind) || !World_seen(a, e.x, e.y) { continue }
+        let full = rules.def(e.kind).hp
+        if e.hp * 2 > full || a.rnd() > dt * (if e.hp * 4 < full { 14.0 } else { 6.0 }) { continue }
+        let half = rules.def(e.kind).size.to_f32() * 0.35
+        let x = e.x + (a.rnd() - 0.5) * 2.0 * half
+        let y = e.y + (a.rnd() - 0.5) * 2.0 * half
+        a.smoke(x, y, 0.9, 1, gfx.R_IRON, 2.0)
+        if e.hp * 4 < full { a.puff(Part { x, y, z: 0.7, vx: 0.0, vy: 0.0, vz: 0.9, life: 0.4, full: 0.4, ramp: gfx.R_FIRE, size: 3.0, grow: -4.0, fall: 0.0 }) }
+    }
+}
+
+/// Where a projectile is, `ahead` ticks from now.
+fn shot_at(s: sim.Shot, ahead: f32) -> (f32, f32, f32) {
+    let k = std.f32.clamp((s.t.to_f32() + ahead) / std.num.max(s.dur, 1).to_f32(), 0.0, 1.0)
+    let x = std.f32.lerp(s.x0, s.x1, k)
+    let y = std.f32.lerp(s.y0, s.y1, k)
+    let arc: f32 = if s.look == rules.P_SHELL && s.z0 < 5.0 { k * (1.0 - k) * 7.0 } else if s.look == rules.P_ACID { k * (1.0 - k) * 2.0 } else { 0.0 }
+    (x, y, std.f32.lerp(s.z0, 0.4, k) + arc)
+}

@@ -1,0 +1,27 @@
+namespace ui
+
+/// Sets up a situation worth looking at.
+pub fn App.stage(mut a: App, scene: i32) {
+    let me = a.w.players[0].faction
+    let x = a.w.players[0].home_x
+    let y = a.w.players[0].home_y
+    let sx: f32 = if x < 40.0 { 1.0 } else { -1.0 }
+    let sy: f32 = if y < 40.0 { 1.0 } else { -1.0 }
+    if scene == 0 {
+        // A grown base.
+        for r in 1i32..8 { if a.w.site_for(0, r) is .Some(s) { let _ = a.w.erect(rules.building(me, r), 0, s.0, s.1, true) } }
+        for r in 0i32..3 { if a.w.site_for(0, rules.B_TURRET) is .Some(s) { let _ = a.w.erect(rules.building(me, if r == 2 { 3 } else { 7 }), 0, s.0, s.1, r != 1) } }
+        a.w.players[0].ichor = 2500
+        a.w.players[0].mark = 900
+    } else {
+        for r in 1i32..7 {
+            for k in 0i32..(if r < 4 { 5 } else { 2 }) {
+                let _ = a.w.spawn(rules.unit(me, r), 0, x + sx * (7.0 + r.to_f32() * 0.8), y + sy * (4.0 + k.to_f32() * 1.1))
+                let e = a.w.spawn(rules.unit(1 - me, r), 1, x + sx * (15.0 + r.to_f32()), y + sy * (5.0 + k.to_f32() * 1.1))
+                if a.w.find(e) is .Some(i) { a.w.send(i, sim.O_AMOVE, x, y) }
+            }
+        }
+        for k in 0i32..6 { let e = a.w.spawn(30 + k % 4, sim.BODY, x + sx * (12.0 + k.to_f32()), y + sy * 14.0); if a.w.find(e) is .Some(i) { a.w.send(i, sim.O_AMOVE, x, y) } }
+        a.look_at(x + sx * 10.0, y + sy * 7.0)
+    }
+}
