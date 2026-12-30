@@ -1,0 +1,900 @@
+/// Movement, work and combat of single entities.
+namespace sim
+
+/// Advances the world by one tick.
+pub fn World.step(mut w: World) {
+    if w.winner >= 0 { return }
+    w.tick += 1
+    w.searches_left = 14
+    for i in 0..w.ents.len() {
+        if !w.ents[i].live { continue }
+        w.ents[i].px = w.ents[i].x
+        w.ents[i].py = w.ents[i].y
+        w.ents[i].moving = false
+        if w.ents[i].cd > 0 { w.ents[i].cd -= 1 }
+        if w.ents[i].flash > 0 { w.ents[i].flash -= 1 }
+        if w.ents[i].blocked > 0 { w.ents[i].blocked -= 1 }
+        if w.ents[i].kind == rules.RELIC { continue }
+        if rules.is_building(w.ents[i].kind) { w.run_building(i) } else { w.run_unit(i) }
+    }
+    w.separate()
+    w.run_shots()
+    for p in 0..w.players.len() {
+        if !w.players[p].human && w.players[p].alive { w.think(p) }
+    }
+    if w.tick % 6 == 0 { w.recount(); w.update_sight() }
+    if w.tick % 30 == 0 { w.judge() }
+}
+
+// ── Movement ────────────────────────────────────────────────────────────
+
+/// Requests a new path at the next chance.
+pub fn World.replan(mut w: World, i: u64) {
+    w.paths[i].clear()
+    w.ents[i].repath = 0
+    w.ents[i].stuck = 0
+}
+
+/// Moves toward a rectangle until within `reach` tiles of it; `ex, ey` is the exact end point.
+fn World.travel(mut w: World, i: u64, goal: (i32, i32, i32, i32), reach: i32, ex: f32, ey: f32) {
+    let e = w.ents[i]
+    let d = rules.def(e.kind)
+    let step = w.speed_of(i) / rules.TPS.to_f32()
+    w.walker = e.owner
+    let sx = e.x.to_i32()
+    let sy = e.y.to_i32()
+    if !w.go(sx, sy) {
+        // Built over or pushed in: walk out first.
+        let (fx, fy) = w.nearest_free(e.x, e.y)
+        w.glide(i, fx.to_f32() + 0.5, fy.to_f32() + 0.5, step)
+        return
+    }
+    if e.repath > 0 { w.ents[i].repath -= 1 }
+    if w.paths[i].len() == 0 {
+        let near = sx >= goal.0 - reach && sx < goal.2 + reach && sy >= goal.1 - reach && sy < goal.3 + reach
+        if near { w.glide_ground(i, ex, ey, step); return }
+        if e.repath > 0 || w.searches_left <= 0 { return }
+        let path = std.mem.take(mut w.paths[i])
+        let whole = w.route(sx, sy, goal, reach, mut path)
+        w.paths[i] = move path
+        w.ents[i].repath = if whole { 20 } else { 75 }
+        // No way through: soldiers on the attack turn on whatever wall is in the way.
+        if !whole && e.owner < WILD && d.dmg > 0 && (e.order == O_AMOVE || e.order == O_ATTACK) { w.ents[i].blocked = 300 }
+        if w.paths[i].len() == 0 { w.ents[i].stuck += 6; return }
+    }
+    let n = w.paths[i].len()
+    let c = w.paths[i][n - 1]
+    let last = n == 1 && reach == 0
+    let gx: f32 = if last { ex } else { (c % N).to_f32() + 0.5 }
+    let gy: f32 = if last { ey } else { (c / N).to_f32() + 0.5 }
+    if !w.go(c % N, c / N) { w.paths[i].clear(); return }
+    if dist(e.x, e.y, gx, gy) < (if last { step } else { 0.32 }) {
+        let _ = w.paths[i].pop() ?? 0
+    }
+    w.glide_ground(i, gx, gy, step)
+}
+
+pub fn World.speed_of(w: World, i: u64) -> f32 {
+    let e = w.ents[i]
+    let v = rules.def(e.kind).speed
+    if e.kind != rules.U_WORKER || e.owner >= WILD { return v }
+    let q = w.players[e.owner.to_u64()]
+    v * (if q.techs[rules.T_CART.to_u64()] { 1.1 } else { 1.0 }) * (if q.civ == rules.DRIFT { 1.1 } else { 1.0 })
+}
+
+fn World.glide(mut w: World, i: u64, gx: f32, gy: f32, step: f32) {
+    let e = w.ents[i]
+    let d = dist(e.x, e.y, gx, gy)
+    if d < 0.001 { return }
+    let k = std.f32.min(step / d, 1.0)
+    w.ents[i].x = std.f32.clamp(e.x + (gx - e.x) * k, 0.5, N.to_f32() - 0.5)
+    w.ents[i].y = std.f32.clamp(e.y + (gy - e.y) * k, 0.5, N.to_f32() - 0.5)
+    w.ents[i].moving = true
+    w.ents[i].walk += step
+    w.turn_to(i, gx, gy)
+}
+
+/// Like `glide`, but slides along blocked tiles instead of entering them.
+fn World.glide_ground(mut w: World, i: u64, gx: f32, gy: f32, step: f32) {
+    let e = w.ents[i]
+    w.glide(i, gx, gy, step)
+    let nx = w.ents[i].x
+    let ny = w.ents[i].y
+    if w.pass(nx.to_i32(), ny.to_i32(), e.owner) { return }
+    if w.pass(nx.to_i32(), e.y.to_i32(), e.owner) { w.ents[i].y = e.y; return }
+    w.ents[i].x = e.x
+    if !w.pass(e.x.to_i32(), ny.to_i32(), e.owner) { w.ents[i].y = e.y; w.ents[i].stuck += 1 }
+}
+
+/// Turns smoothly toward a point.
+fn World.turn_to(mut w: World, i: u64, x: f32, y: f32) {
+    let e = w.ents[i]
+    if std.f32.abs(x - e.x) + std.f32.abs(y - e.y) < 0.02 { return }
+    let want = std.f32.atan2(y - e.y, x - e.x)
+    let d = want - e.face
+    while d > std.f32.PI { d -= std.f32.TAU }
+    while d < -std.f32.PI { d += std.f32.TAU }
+    let f = e.face + std.f32.clamp(d, -0.35, 0.35)
+    if f > std.f32.PI { f -= std.f32.TAU }
+    if f < -std.f32.PI { f += std.f32.TAU }
+    w.ents[i].face = f
+}
+
+fn at_work(order: i32) -> bool { order == O_GATHER || order == O_RETURN || order == O_BUILD || order == O_FARM || order == O_STOW || order == O_FETCH }
+
+/// Pushes overlapping units apart. Workers on the job pass through each other.
+fn World.separate(mut w: World) {
+    let busy: Vec<bool> = []
+    let live: Vec<u64> = []
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if e.live && !rules.is_building(e.kind) && e.kind != rules.RELIC { live.push(i); busy.push(at_work(e.order)) }
+    }
+    for a in 0..live.len() {
+        let i = live[a]
+        let ea = w.ents[i]
+        let da = rules.def(ea.kind)
+        for b in a + 1..live.len() {
+            let j = live[b]
+            let eb = w.ents[j]
+            let dx = w.ents[i].x - eb.x
+            let dy = w.ents[i].y - eb.y
+            if std.f32.abs(dx) > 1.5 || std.f32.abs(dy) > 1.5 { continue }
+            if busy[a] && busy[b] { continue }
+            let db = rules.def(eb.kind)
+            let min = (da.radius + db.radius) * 0.95
+            let d = std.f32.sqrt(dx * dx + dy * dy)
+            if d >= min { continue }
+            // Identical positions need an arbitrary but fixed direction.
+            let ux: f32 = if d < 0.001 { (i.to_i32() % 3 - 1).to_f32() + 0.1 } else { dx / d }
+            let uy: f32 = if d < 0.001 { (j.to_i32() % 3 - 1).to_f32() + 0.1 } else { dy / d }
+            let push = std.f32.min((min - d) * 0.5, 0.09)
+            // Units holding ground or working give way less.
+            let wa: f32 = if ea.order == O_HOLD { 0.1 } else if busy[a] { 0.4 } else { 1.0 }
+            let wb: f32 = if eb.order == O_HOLD { 0.1 } else if busy[b] { 0.4 } else { 1.0 }
+            w.nudge(i, ux * push * wa, uy * push * wa)
+            w.nudge(j, -ux * push * wb, -uy * push * wb)
+        }
+    }
+}
+
+fn World.nudge(mut w: World, i: u64, dx: f32, dy: f32) {
+    let x = std.f32.clamp(w.ents[i].x + dx, 0.5, N.to_f32() - 0.5)
+    let y = std.f32.clamp(w.ents[i].y + dy, 0.5, N.to_f32() - 0.5)
+    if w.pass(x.to_i32(), y.to_i32(), w.ents[i].owner) {
+        w.ents[i].x = x
+        w.ents[i].y = y
+    }
+}
+
+// ── Orders ─────────────────────────────────────────────────────────────
+
+pub fn World.idle(mut w: World, i: u64) {
+    w.ents[i].order = O_IDLE
+    w.ents[i].target = 0
+    w.ents[i].aim = 0
+    w.ents[i].hx = w.ents[i].x
+    w.ents[i].hy = w.ents[i].y
+    w.replan(i)
+}
+
+fn World.run_unit(mut w: World, i: u64) {
+    let e = w.ents[i]
+    match e.order {
+        1 => w.walk_order(i)
+        2 | 8 => { if !w.fight_nearby(i, 7.0) { w.walk_order(i) } }
+        3 => {
+            if w.find(e.target) is .Some(t) {
+                // Walled in: break through first.
+                if e.blocked > 0 && w.ents[t].gap(e.x, e.y) > w.range_of(i) + 1.0 && w.fight_nearby(i, 3.0) { return }
+                w.ents[i].aim = e.target
+                w.engage(i, t)
+            } else if rules.is_worker(e.kind) {
+                w.idle(i)
+            } else {
+                // Target gone: clean up whatever stands around.
+                w.send(i, O_AMOVE, e.x, e.y)
+            }
+        }
+        4 => w.gather(i)
+        5 => w.haul(i)
+        6 => w.construct(i)
+        7 => { let _ = w.fight_nearby(i, 0.0) }
+        9 => w.farm(i)
+        10 => w.fetch(i)
+        11 => w.stow(i)
+        _ => {
+            if e.kind == rules.GRAZER { w.graze(i); return }
+            if rules.is_worker(e.kind) { return }
+            if !w.fight_nearby(i, 2.5) && dist(e.x, e.y, e.hx, e.hy) > 1.5 {
+                // Back to the post after a chase.
+                let hx = e.hx.to_i32()
+                let hy = e.hy.to_i32()
+                if e.stuck < 60 { w.travel(i, (hx, hy, hx + 1, hy + 1), 0, e.hx, e.hy) } else { w.idle(i) }
+            }
+        }
+    }
+}
+
+/// Herd animals amble around the place they were born.
+fn World.graze(mut w: World, i: u64) {
+    let e = w.ents[i]
+    if (w.tick + i.to_i32() * 37) % 180 == 0 {
+        let x = e.hx + w.frac() * 5.0 - 2.5
+        let y = e.hy + w.frac() * 5.0 - 2.5
+        if w.free(x.to_i32(), y.to_i32()) { w.ents[i].tx = x; w.ents[i].ty = y; w.paths[i].clear() }
+    }
+    if dist(e.x, e.y, e.tx, e.ty) > 0.3 {
+        let gx = e.tx.to_i32()
+        let gy = e.ty.to_i32()
+        w.travel(i, (gx, gy, gx + 1, gy + 1), 0, e.tx, e.ty)
+    }
+}
+
+/// Follows a move, attack-move or patrol order.
+fn World.walk_order(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let gx = e.tx.to_i32()
+    let gy = e.ty.to_i32()
+    w.travel(i, (gx, gy, gx + 1, gy + 1), 0, e.tx, e.ty)
+    let d1 = dist(w.ents[i].x, w.ents[i].y, e.tx, e.ty)
+    // Compared with the last tick, so being pushed back by neighbours counts as lack of progress.
+    let gain = std.f32.abs(e.left - d1)
+    w.ents[i].left = d1
+    if gain < 0.012 { w.ents[i].stuck += 1 } else if e.stuck > 0 { w.ents[i].stuck -= 1 }
+    let arrived = d1 < 0.12 || w.ents[i].stuck > 12 && d1 < 2.6 || w.ents[i].stuck > 150
+    if !arrived {
+        if w.ents[i].stuck > 0 && w.ents[i].stuck % 40 == 0 { w.paths[i].clear() }
+        return
+    }
+    if e.order == O_PATROL {
+        w.ents[i].tx = e.hx
+        w.ents[i].ty = e.hy
+        w.ents[i].hx = e.tx
+        w.ents[i].hy = e.ty
+        w.replan(i)
+    } else {
+        w.idle(i)
+    }
+}
+
+pub fn World.can_hit(w: World, i: u64, t: u64) -> bool { rules.def(w.ents[i].kind).dmg > 0 && w.ents[t].kind != rules.RELIC }
+
+/// Weapon range of an entity with the bonus of its people.
+pub fn World.range_of(w: World, i: u64) -> f32 {
+    let e = w.ents[i]
+    let d = rules.def(e.kind)
+    if e.owner < WILD && e.kind == rules.U_ARCHER && w.players[e.owner.to_u64()].civ == rules.BUND { d.range + 0.6 } else { d.range }
+}
+
+/// Picks the best enemy within `far` tiles, or none.
+fn World.acquire(w: World, i: u64, far: f32, buildings: bool) -> u32 {
+    let e = w.ents[i]
+    let ram = e.kind == rules.U_RAM
+    let best: f32 = 9999.0
+    let hit: u32 = 0
+    for j in 0..w.ents.len() {
+        let t = w.ents[j]
+        if !t.live || t.owner == e.owner || t.kind == rules.RELIC || t.kind == rules.GRAZER { continue }
+        if std.f32.abs(t.x - e.x) > far + 3.0 || std.f32.abs(t.y - e.y) > far + 3.0 { continue }
+        let house = rules.is_building(t.kind)
+        if e.owner == WILD && house || ram && !house { continue }
+        // Finished walls are left alone unless they are in the way; a rival's foundations never are.
+        let wall = rules.is_wall(t.kind) && t.done
+        if wall && e.blocked == 0 { continue }
+        let gap = t.gap(e.x, e.y)
+        if gap > far { continue }
+        let armed = rules.def(t.kind).dmg > 0 && !rules.is_worker(t.kind)
+        if house && !armed && !buildings && !ram && !wall { continue }
+        let score = gap + (if ram || armed { 0.0 } else if wall { 3.0 } else if rules.is_worker(t.kind) { 2.0 } else { 6.0 })
+        if score < best { best = score; hit = w.ref_of(j) }
+    }
+    hit
+}
+
+/// Fights an enemy up to `extra` tiles beyond weapon range. Answers whether it is busy fighting.
+fn World.fight_nearby(mut w: World, i: u64, extra: f32) -> bool {
+    let e = w.ents[i]
+    let d = rules.def(e.kind)
+    if d.dmg == 0 { return false }
+    let range = w.range_of(i)
+    let far: f32 = std.f32.max(range + extra, if extra > 0.0 { 5.0 } else { range })
+    let reach: f32 = if e.order == O_AMOVE || e.order == O_PATROL { std.f32.min(far, range + 3.0) } else { far }
+    if (w.tick + i.to_i32()) % 9 == 0 || e.aim == 0 && (w.tick + i.to_i32()) % 3 == 0 {
+        let found = w.acquire(i, std.f32.max(reach, if extra > 0.0 { 5.0 } else { 0.0 }), e.order != O_HOLD && e.order != O_IDLE)
+        if found != e.aim { w.ents[i].aim = found; w.paths[i].clear() }
+    }
+    if w.find(w.ents[i].aim) is .Some(t) {
+        if e.order == O_HOLD && w.ents[t].gap(e.x, e.y) > range { w.ents[i].aim = 0; return false }
+        w.engage(i, t)
+        return true
+    }
+    if e.aim != 0 { w.ents[i].aim = 0; w.paths[i].clear() }
+    false
+}
+
+/// Closes in on a target and fires when it is in range.
+fn World.engage(mut w: World, i: u64, t: u64) {
+    let e = w.ents[i]
+    let foe = w.ents[t]
+    if !w.can_hit(i, t) { w.idle(i); return }
+    let gap = foe.gap(e.x, e.y)
+    if gap <= w.range_of(i) {
+        w.paths[i].clear()
+        w.ents[i].repath = 0
+        w.turn_to(i, foe.x, foe.y)
+        if e.cd == 0 { w.fire(i, t) }
+        return
+    }
+    let r = foe.rect()
+    // Chasing: follow the target when it has left the old goal.
+    if !rules.is_building(foe.kind) && (w.tick + i.to_i32()) % 24 == 0 { w.paths[i].clear() }
+    w.travel(i, r, 1, foe.x, foe.y)
+    if w.ents[i].stuck > 200 { w.idle(i) }
+}
+
+/// Damage of one blow with the owner's weapon technologies: 15 % a level, and at least one point.
+pub fn World.attack_of(w: World, i: u64) -> i32 {
+    let e = w.ents[i]
+    let d = rules.def(e.kind)
+    if e.owner >= WILD || rules.is_building(e.kind) || d.dmg == 0 { return d.dmg }
+    let level = w.players[e.owner.to_u64()].weapon
+    d.dmg + std.num.max(level, d.dmg * level * 15 / 100)
+}
+
+fn World.fire(mut w: World, i: u64, t: u64) {
+    let e = w.ents[i]
+    let d = rules.def(e.kind)
+    let foe = w.ents[t]
+    let dmg = w.attack_of(i)
+    let bonus = d.bonus * dmg / std.num.max(d.dmg, 1)
+    w.ents[i].cd = d.cd
+    let far = dist(e.x, e.y, foe.x, foe.y)
+    // Shells fly to a spot and can be dodged; bolts take a moment; everything else lands at once.
+    let dur: i32 = match d.shot { 3 => 12 + (far * 4.0).to_i32(), 1 => 2 + (far * 0.7).to_i32(), _ => 0 }
+    let from = w.ref_of(i)
+    w.shots.push(Shot {
+        x0: e.x, y0: e.y, z0: if rules.is_building(e.kind) { 1.4 } else { 0.4 }
+        x1: foe.x, y1: foe.y, t: 0, dur, dmg, bonus_vs: d.bonus_vs, bonus, splash: d.splash, owner: e.owner, from_ref: from
+        target: if d.shot == rules.P_SHELL { 0 } else { w.ref_of(t) }, look: d.shot
+    })
+    w.emit(Ev { what: .Shot, x: e.x, y: e.y, x2: foe.x, y2: foe.y, a: e.kind, owner: e.owner })
+}
+
+fn World.run_shots(mut w: World) {
+    let k: u64 = 0
+    while k < w.shots.len() {
+        let s = w.shots[k]
+        if w.find(s.target) is .Some(t) {
+            w.shots[k].x1 = w.ents[t].x
+            w.shots[k].y1 = w.ents[t].y
+        }
+        if s.t < s.dur { w.shots[k].t += 1; k += 1; continue }
+        let _ = try { w.shots.swap_remove(k)? } catch { NotFound { .. } => s }
+        w.land(s)
+    }
+}
+
+fn World.land(mut w: World, s: Shot) {
+    let hit = w.find(s.target)
+    if s.splash > 0.0 {
+        w.emit(Ev { what: .Blast, x: s.x1, y: s.y1, a: s.look })
+        for j in 0..w.ents.len() {
+            let e = w.ents[j]
+            if !e.live || e.owner == s.owner || e.kind == rules.RELIC { continue }
+            let gap = e.gap(s.x1, s.y1)
+            if gap <= s.splash { w.hurt(j, s, if gap < s.splash * 0.5 { 100 } else { 55 }) }
+        }
+    } else if hit is .Some(t) {
+        w.emit(Ev { what: .Hit, x: w.ents[t].x, y: w.ents[t].y, a: s.look, owner: w.ents[t].owner })
+        w.hurt(t, s, 100)
+    }
+}
+
+/// Armour of an entity against blades or against shots.
+pub fn World.plate(w: World, t: u64, shots: bool) -> i32 {
+    let e = w.ents[t]
+    let d = rules.def(e.kind)
+    let base = if shots { d.parmor } else { d.armor }
+    if e.owner >= WILD || rules.is_building(e.kind) { return base }
+    let q = w.players[e.owner.to_u64()]
+    if e.kind == rules.U_WORKER { base + (if q.techs[rules.T_VEST.to_u64()] { 1 } else { 0 }) } else { base + q.armor }
+}
+
+/// Applies a shot to one entity.
+pub fn World.hurt(mut w: World, t: u64, s: Shot, percent: i32) {
+    let e = w.ents[t]
+    if !e.live { return }
+    let d = rules.def(e.kind)
+    let raw = (s.dmg + (if s.bonus_vs == d.class { s.bonus } else { 0 })) * percent / 100
+    let dmg = std.num.max(raw - w.plate(t, s.look == rules.P_BOLT || s.look == rules.P_RAIL), 1)
+    w.ents[t].hp -= dmg
+    w.ents[t].flash = 3
+    if e.owner < WILD {
+        let p = e.owner.to_u64()
+        if w.tick - w.players[p].alarm > 240 {
+            w.emit(Ev { what: if rules.is_worker(e.kind) { .WorkerHit } else { .UnderAttack }, x: e.x, y: e.y, a: e.kind, owner: e.owner })
+        }
+        // Wildlife is a nuisance, not a war.
+        if s.owner < WILD || !w.players[p].human {
+            w.players[p].alarm = w.tick
+            w.players[p].alarm_x = e.x
+            w.players[p].alarm_y = e.y
+        }
+    }
+    if w.ents[t].hp <= 0 {
+        if s.owner < WILD && e.owner != s.owner && e.kind != rules.GRAZER { w.players[s.owner.to_u64()].kills += 1 }
+        w.kill(t)
+        return
+    }
+    // Idle soldiers answer fire from beyond their sight.
+    if e.order == O_IDLE && d.dmg > 0 && !rules.is_worker(e.kind) && !rules.is_building(e.kind) && e.aim == 0 {
+        if w.find(s.from_ref) is .Some(a) { if w.can_hit(t, a) { w.ents[t].aim = s.from_ref } }
+    }
+}
+
+pub fn World.kill(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let r = w.ref_of(i)
+    let building = rules.is_building(e.kind)
+    w.ents[i].live = false
+    w.paths[i].clear()
+    w.queues[i].clear()
+    if building && (e.done || e.built > 0 || rules.building_role(e.kind) == rules.B_FARM) {
+        let q = e.rect()
+        for y in q.1..q.3 { for x in q.0..q.2 { w.tiles[at(x, y)] = T_FREE; w.amount[at(x, y)] = 0 } }
+    }
+    if building && e.cargo > 0 && e.owner < WILD { w.players[e.owner.to_u64()].relics -= e.cargo }
+    // Relics outlast whoever held them.
+    let relics = if building { e.cargo } else if e.relic { 1 } else { 0 }
+    for _ in 0i32..relics {
+        let (fx, fy) = w.nearest_free(e.x + w.frac() * 2.0 - 1.0, e.y + w.frac() * 2.0 - 1.0)
+        let _ = w.spawn(rules.RELIC, WILD, fx.to_f32() + 0.5, fy.to_f32() + 0.5)
+    }
+    if e.kind == rules.GRAZER {
+        let x = e.x.to_i32()
+        let y = e.y.to_i32()
+        let fresh = inside(x, y) && w.tiles[at(x, y)] == T_FREE
+        if fresh { w.tiles[at(x, y)] = T_MEAT; w.amount[at(x, y)] = rules.CARCASS_FOOD }
+        // The hunters start carving.
+        for j in 0..w.ents.len() {
+            let h = w.ents[j]
+            if h.live && h.order == O_ATTACK && h.target == r && rules.is_worker(h.kind) { if fresh { w.gather_at(j, x, y) } else { w.idle(j) } }
+        }
+    }
+    if e.owner < WILD { w.players[e.owner.to_u64()].losses += 1 }
+    w.emit(Ev { what: if building { .Collapse } else { .Death }, x: e.x, y: e.y, a: e.kind, owner: e.owner })
+}
+
+// ── Work ───────────────────────────────────────────────────────────────
+
+/// Which resource a tile yields, or -1.
+pub fn tile_res(t: u8) -> i32 {
+    match t { 2 => rules.WOOD, 3 | 6 => rules.FOOD, 4 => rules.ORE, 5 => rules.ICHOR, _ => -1 }
+}
+
+pub fn World.res_at(w: World, x: i32, y: i32) -> i32 { if inside(x, y) { tile_res(w.tiles[at(x, y)]) } else { -1 } }
+
+/// Whether a worker can get next to a tile.
+fn World.reachable(w: World, x: i32, y: i32) -> bool {
+    w.free(x - 1, y) || w.free(x + 1, y) || w.free(x, y - 1) || w.free(x, y + 1) || w.free(x - 1, y - 1) || w.free(x + 1, y - 1) || w.free(x - 1, y + 1) || w.free(x + 1, y + 1)
+}
+
+/// Nearest spot yielding a resource, preferring uncrowded ones.
+pub fn World.nearest_res(w: World, x: f32, y: f32, far: f32, res: i32) -> Option<(i32, i32)> {
+    let best = far
+    let hit: Option<(i32, i32)> = .None
+    let r = far.to_i32() + 1
+    for ty in std.num.max(y.to_i32() - r, 0)..std.num.min(y.to_i32() + r + 1, N) {
+        for tx in std.num.max(x.to_i32() - r, 0)..std.num.min(x.to_i32() + r + 1, N) {
+            if tile_res(w.tiles[at(tx, ty)]) != res { continue }
+            let d = dist(x, y, tx.to_f32() + 0.5, ty.to_f32() + 0.5)
+            if d >= best || !w.reachable(tx, ty) { continue }
+            // Forests have room for everyone; a bush or a rock does not.
+            if res != rules.WOOD {
+                for e in w.ents {
+                    if e.live && e.order == O_GATHER && e.tx.to_i32() == tx && e.ty.to_i32() == ty { d += 1.2 }
+                }
+            }
+            if d < best { best = d; hit = .Some((tx, ty)) }
+        }
+    }
+    hit
+}
+
+/// Nearest finished building of an owner that takes a resource.
+pub fn World.nearest_depot(w: World, owner: i32, res: i32, x: f32, y: f32) -> Option<u64> {
+    let best: f32 = 9999.0
+    let hit: Option<u64> = .None
+    let also = rules.depot_for(res)
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || !e.done || e.owner != owner { continue }
+        let role = rules.building_role(e.kind)
+        if role != rules.B_HQ && role != also { continue }
+        let d = e.gap(x, y)
+        if d < best { best = d; hit = .Some(i) }
+    }
+    hit
+}
+
+/// How much a worker of an owner carries per trip.
+pub fn World.capacity(w: World, owner: i32) -> i32 {
+    let q = w.players[owner.to_u64()]
+    rules.CARRY + (if q.civ == rules.DRIFT { 3 } else { 0 }) + (if q.techs[rules.T_CART.to_u64()] { 3 } else { 0 })
+}
+
+/// Ticks of work per unit; `job` is a resource number or 4 for farming.
+fn World.work_ticks(w: World, owner: i32, job: i32) -> i32 {
+    let q = w.players[owner.to_u64()]
+    let t: i32 = match job { 0 | 4 => rules.T_PLOUGH, 1 => rules.T_SAW, _ => rules.T_DRILL }
+    let base = rules.WORK[job.to_u64()]
+    if q.techs[t.to_u64()] { base * 100 / 120 } else { base }
+}
+
+/// Sends a worker to the nearest spot of a resource. Answers whether there was one.
+pub fn World.send_gather(mut w: World, i: u64, res: i32) -> bool {
+    let e = w.ents[i]
+    if w.nearest_res(e.x, e.y, 24.0, res) is .Some(c) { w.gather_at(i, c.0, c.1); return true }
+    false
+}
+
+pub fn World.gather_at(mut w: World, i: u64, x: i32, y: i32) {
+    let res = w.res_at(x, y)
+    if res < 0 { return }
+    if w.ents[i].carry != res { w.ents[i].cargo = 0 }
+    w.ents[i].carry = res
+    w.ents[i].order = if w.ents[i].cargo >= w.capacity(w.ents[i].owner) { O_RETURN } else { O_GATHER }
+    w.ents[i].tx = x.to_f32() + 0.5
+    w.ents[i].ty = y.to_f32() + 0.5
+    w.ents[i].work = 0
+    w.ents[i].aim = 0
+    w.ents[i].target = 0
+    w.replan(i)
+}
+
+/// Looks for more of what the settler carries close to its old spot. Farther afield is for its owner to decide.
+fn World.gather_on(mut w: World, i: u64) {
+    let e = w.ents[i]
+    if w.nearest_res(e.tx, e.ty, 9.0, e.carry) is .Some(c) { w.gather_at(i, c.0, c.1); return }
+    if e.cargo > 0 && e.order != O_RETURN { w.ents[i].order = O_RETURN; w.replan(i) } else { w.idle(i) }
+}
+
+fn World.gather(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let x = e.tx.to_i32()
+    let y = e.ty.to_i32()
+    if w.res_at(x, y) != e.carry { w.gather_on(i); return }
+    let near = std.f32.abs(e.x - e.tx) < 1.45 && std.f32.abs(e.y - e.ty) < 1.45
+    if !near {
+        w.travel(i, (x, y, x + 1, y + 1), 1, e.tx, e.ty)
+        if w.ents[i].stuck > 90 { w.ents[i].stuck = 0; w.gather_on(i) }
+        return
+    }
+    w.turn_to(i, e.tx, e.ty)
+    w.ents[i].work += 1
+    if w.ents[i].work % 24 == 12 { w.emit(Ev { what: .Mined, x: e.tx, y: e.ty, a: e.carry, owner: e.owner }) }
+    if w.ents[i].work < w.work_ticks(e.owner, e.carry) { return }
+    w.ents[i].work = 0
+    w.ents[i].cargo += 1
+    w.amount[at(x, y)] -= 1
+    if w.amount[at(x, y)] <= 0 {
+        w.emit(Ev { what: .Depleted, x: e.tx, y: e.ty, a: w.tiles[at(x, y)].to_i32() })
+        w.tiles[at(x, y)] = T_FREE
+    }
+    if w.ents[i].cargo >= w.capacity(e.owner) { w.ents[i].order = O_RETURN; w.replan(i) }
+}
+
+/// What a computer player earns from a delivery, in percent.
+fn World.yield_of(w: World, p: u64) -> i32 {
+    if w.players[p].human { 100 } else { match w.players[p].level { 0 => 80, 1 => 100, _ => 125 } }
+}
+
+fn World.haul(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let .Some(h) = w.nearest_depot(e.owner, e.carry, e.x, e.y) else { w.idle(i); return }
+    let hq = w.ents[h]
+    if hq.gap(e.x, e.y) > 0.75 {
+        w.travel(i, hq.rect(), 1, hq.x, hq.y)
+        if w.ents[i].stuck > 120 { w.replan(i) }
+        return
+    }
+    let p = e.owner.to_u64()
+    w.players[p].res[e.carry.to_u64()] += e.cargo * w.yield_of(p) / 100
+    w.players[p].mined += e.cargo
+    w.ents[i].cargo = 0
+    // Back to the field, or to the spot the load came from.
+    if w.find(e.target) is .Some(f) {
+        if w.ents[f].owner == e.owner && rules.building_role(w.ents[f].kind) == rules.B_FARM { w.ents[i].order = O_FARM; w.replan(i); return }
+    }
+    if w.res_at(e.tx.to_i32(), e.ty.to_i32()) == e.carry { w.gather_at(i, e.tx.to_i32(), e.ty.to_i32()) } else { w.gather_on(i) }
+}
+
+/// Whether nobody but `i` tends a field.
+pub fn World.farm_free(w: World, farm: u32, i: u64) -> bool {
+    for j in 0..w.ents.len() {
+        let e = w.ents[j]
+        if j != i && e.live && e.target == farm && (e.order == O_FARM || e.order == O_RETURN) { return false }
+    }
+    true
+}
+
+fn World.farm(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let .Some(t) = w.find(e.target) else { w.idle(i); return }
+    let f = w.ents[t]
+    if !f.done { w.ents[i].order = O_BUILD; return }
+    if e.carry != rules.FOOD { w.ents[i].cargo = 0; w.ents[i].carry = rules.FOOD }
+    // Each worker keeps to its own corner of the field.
+    let gx = f.x + (if i % 2 == 0 { 0.6 } else { -0.6 })
+    let gy = f.y + (if i % 4 < 2 { 0.5 } else { -0.5 })
+    if dist(e.x, e.y, gx, gy) > 0.25 {
+        w.travel(i, f.rect(), 0, gx, gy)
+        if w.ents[i].stuck > 200 { w.idle(i) }
+        return
+    }
+    w.ents[i].work += 1
+    if w.ents[i].work % 30 == 15 { w.emit(Ev { what: .Mined, x: e.x, y: e.y, a: 4, owner: e.owner }) }
+    if w.ents[i].work < w.work_ticks(e.owner, 4) { return }
+    w.ents[i].work = 0
+    w.ents[i].cargo += 1
+    if w.ents[i].cargo >= w.capacity(e.owner) { w.ents[i].order = O_RETURN; w.replan(i) }
+}
+
+/// Walks to a relic and picks it up.
+fn World.fetch(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let .Some(t) = w.find(e.target) else { w.idle(i); return }
+    let r = w.ents[t]
+    if r.kind != rules.RELIC { w.idle(i); return }
+    if dist(e.x, e.y, r.x, r.y) > 0.9 {
+        let x = r.x.to_i32()
+        let y = r.y.to_i32()
+        w.travel(i, (x, y, x + 1, y + 1), 1, r.x, r.y)
+        if w.ents[i].stuck > 200 { w.idle(i) }
+        return
+    }
+    w.ents[t].live = false
+    w.ents[i].relic = true
+    w.ents[i].cargo = 0
+    w.idle(i)
+    // Straight home if there is an archive.
+    let best: f32 = 9999.0
+    let home: u32 = 0
+    for j in 0..w.ents.len() {
+        let a = w.ents[j]
+        if a.live && a.done && a.owner == e.owner && rules.building_role(a.kind) == rules.B_ARCHIVE && a.gap(e.x, e.y) < best { best = a.gap(e.x, e.y); home = w.ref_of(j) }
+    }
+    if home != 0 { w.ents[i].order = O_STOW; w.ents[i].target = home }
+}
+
+/// Carries a relic into an archive.
+fn World.stow(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let .Some(t) = w.find(e.target) else { w.idle(i); return }
+    let a = w.ents[t]
+    if !e.relic || !a.done || a.owner != e.owner || rules.building_role(a.kind) != rules.B_ARCHIVE { w.idle(i); return }
+    if a.gap(e.x, e.y) > 0.75 {
+        w.travel(i, a.rect(), 1, a.x, a.y)
+        if w.ents[i].stuck > 240 { w.idle(i) }
+        return
+    }
+    w.ents[i].relic = false
+    w.ents[t].cargo += 1
+    w.players[e.owner.to_u64()].relics += 1
+    w.emit(Ev { what: .RelicHome, x: a.x, y: a.y, owner: e.owner })
+    w.idle(i)
+}
+
+/// Erects a site or repairs a damaged building.
+fn World.construct(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let .Some(t) = w.find(e.target) else { w.after_work(i, -1, 0); return }
+    let site = w.ents[t]
+    let d = rules.def(site.kind)
+    if site.gap(e.x, e.y) > 0.95 {
+        w.travel(i, site.rect(), 1, site.x, site.y)
+        if w.ents[i].stuck > 240 { w.idle(i) }
+        return
+    }
+    w.turn_to(i, site.x, site.y)
+    w.ents[i].work += 1
+    if site.done {
+        if site.hp >= d.hp { w.after_work(i, site.kind, e.target); return }
+        if w.tick % 2 == 0 { w.ents[t].hp = std.num.min(site.hp + std.num.max(d.hp / 2000, 1), d.hp) }
+        return
+    }
+    let total = d.secs * rules.TPS
+    if site.built == 0 {
+        w.stamp(t)
+        // Nobody is walled in: whoever idles on the plot is sent off it before the first stone is laid.
+        for j in 0..w.ents.len() {
+            let o = w.ents[j]
+            if !o.live || j == i || rules.is_building(o.kind) || o.order != O_IDLE || o.owner >= WILD { continue }
+            w.walker = o.owner
+            if w.go(o.x.to_i32(), o.y.to_i32()) { continue }
+            let (fx, fy) = w.nearest_free(o.x, o.y)
+            w.send(j, O_MOVE, fx.to_f32() + 0.5, fy.to_f32() + 0.5)
+        }
+    }
+    // The builder steps off the plot too and works from its edge.
+    w.walker = e.owner
+    if !w.go(e.x.to_i32(), e.y.to_i32()) {
+        let (fx, fy) = w.nearest_free(e.x, e.y)
+        w.glide(i, fx.to_f32() + 0.5, fy.to_f32() + 0.5, w.speed_of(i) / rules.TPS.to_f32())
+        return
+    }
+    w.ents[t].built += 1
+    // Hit points grow with the walls, spread evenly over the build time.
+    let b = w.ents[t].built
+    let grown = (d.hp - d.hp / 10) * b / total - (d.hp - d.hp / 10) * (b - 1) / total
+    w.ents[t].hp = std.num.min(w.ents[t].hp + grown, d.hp)
+    if b >= total {
+        w.ents[t].done = true
+        w.stamp(t)
+        w.recount()
+        w.emit(Ev { what: .Built, x: site.x, y: site.y, a: site.kind, owner: site.owner })
+        w.after_work(i, site.kind, e.target)
+    }
+}
+
+/// Finds a finished builder something useful to do: the next site, or the work the building is for.
+fn World.after_work(mut w: World, i: u64, kind: i32, built: u32) {
+    let e = w.ents[i]
+    // Whoever built a field tends it.
+    if rules.building_role(kind) == rules.B_FARM && w.farm_free(built, i) { w.idle(i); w.ents[i].order = O_FARM; w.ents[i].target = built; return }
+    let best: f32 = 9.0
+    let next: u32 = 0
+    for j in 0..w.ents.len() {
+        let s = w.ents[j]
+        if s.live && s.owner == e.owner && !s.done && dist(s.x, s.y, e.x, e.y) < best { best = dist(s.x, s.y, e.x, e.y); next = w.ref_of(j) }
+    }
+    if next != 0 {
+        w.ents[i].target = next
+        w.replan(i)
+        return
+    }
+    w.idle(i)
+    match rules.building_role(kind) {
+        2 => { let _ = w.send_gather_near(i, rules.FOOD) }
+        3 => { let _ = w.send_gather_near(i, rules.WOOD) }
+        4 => { if !w.send_gather_near(i, rules.ICHOR) { let _ = w.send_gather_near(i, rules.ORE) } }
+        5 => { if w.farm_free(built, i) { w.ents[i].order = O_FARM; w.ents[i].target = built } }
+        _ => {}
+    }
+}
+
+fn World.send_gather_near(mut w: World, i: u64, res: i32) -> bool {
+    let e = w.ents[i]
+    if w.nearest_res(e.x, e.y, 9.0, res) is .Some(c) { w.gather_at(i, c.0, c.1); return true }
+    false
+}
+
+// ── Buildings ────────────────────────────────────────────────────────────
+
+/// Ticks the front of a queue needs.
+pub fn World.job_ticks(w: World, i: u64) -> i32 {
+    if w.queues[i].len() == 0 { return 1 }
+    let q = w.queues[i][0]
+    if q < TECH { rules.def(q).secs * rules.TPS } else { rules.tech(q - TECH).secs * rules.TPS }
+}
+
+fn World.run_building(mut w: World, i: u64) {
+    let e = w.ents[i]
+    if !e.done { return }
+    let d = rules.def(e.kind)
+    let role = rules.building_role(e.kind)
+    let p = e.owner.to_u64()
+    // Emergency rations: a colony without hands or food can still raise a settler.
+    if role == rules.B_HQ && w.tick % 45 == 0 && w.players[p].res[0] < 50 && w.queues[i].len() == 0 && w.count(e.owner, rules.U_WORKER, true) == 0 { w.players[p].res[0] += 2 }
+    if role == rules.B_ARCHIVE && e.cargo > 0 && (w.tick + i.to_i32()) % 75 == 0 { w.players[p].res[3] += e.cargo; w.players[p].mined += e.cargo }
+    if d.dmg > 0 { let _ = w.guard(i) }
+    if w.queues[i].len() == 0 { w.ents[i].work = 0; return }
+    let q = w.queues[i][0]
+    w.ents[i].work += 1
+    if w.ents[i].work < w.job_ticks(i) { return }
+    // With the world full the unit waits in the building.
+    if q < TECH && w.ents.len() >= MAX_ENTS { let room = false; for o in w.ents { if !o.live { room = true } }; if !room { return } }
+    w.ents[i].work = 0
+    let _ = w.queues[i].remove(0) ?? q
+    if q >= TECH {
+        w.learn(e.owner, q - TECH)
+        w.emit(Ev { what: if q - TECH <= rules.T_AGE4 { .Aged } else { .Researched }, x: e.x, y: e.y, a: q - TECH, owner: e.owner })
+        return
+    }
+    w.deliver(i, q)
+}
+
+/// Applies a finished technology.
+pub fn World.learn(mut w: World, owner: i32, t: i32) {
+    let p = owner.to_u64()
+    w.players[p].techs[t.to_u64()] = true
+    if t <= rules.T_AGE4 { w.players[p].age = t + 1 }
+    if t >= rules.T_WEAPON && t < rules.T_WEAPON + 3 { w.players[p].weapon += 1 }
+    if t >= rules.T_ARMOR && t < rules.T_ARMOR + 3 { w.players[p].armor += 1 }
+    if t == rules.T_VEST {
+        for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == owner && w.ents[i].kind == rules.U_WORKER { w.ents[i].hp += 15 } }
+    }
+}
+
+/// Towers fire at whatever comes into range.
+fn World.guard(mut w: World, i: u64) -> bool {
+    let e = w.ents[i]
+    if e.cd > 0 { return true }
+    if (w.tick + i.to_i32()) % 5 != 0 { return false }
+    if w.find(w.acquire(i, rules.def(e.kind).range, false)) is .Some(t) { w.fire(i, t); return true }
+    false
+}
+
+/// Whether nobody has set a rally point for a building.
+pub fn World.rally_unset(w: World, i: u64) -> bool {
+    let e = w.ents[i]
+    std.f32.abs(e.tx - e.x) < 0.01 && std.f32.abs(e.ty - e.y - rules.def(e.kind).size.to_f32() * 0.5 - 1.2) < 0.01
+}
+
+/// Puts a finished unit next to its building and sends it to the rally point.
+fn World.deliver(mut w: World, i: u64, kind: i32) {
+    let e = w.ents[i]
+    let r = e.rect()
+    let half = (r.2 - r.0).to_f32() * 0.5 + 0.6
+    let a = std.f32.atan2(e.ty - e.y, e.tx - e.x)
+    let c = std.f32.cos(a)
+    let s = std.f32.sin(a)
+    let k = half / std.f32.max(std.f32.max(std.f32.abs(c), std.f32.abs(s)), 0.01)
+    let (fx, fy) = w.nearest_free(e.x + c * k, e.y + s * k)
+    let nr = w.spawn(kind, e.owner, fx.to_f32() + 0.5, fy.to_f32() + 0.5)
+    let .Some(n) = w.find(nr) else { return }
+    w.players[e.owner.to_u64()].trained += 1
+    w.emit(Ev { what: .Trained, x: e.x, y: e.y, a: kind, owner: e.owner })
+    if w.rally_unset(i) { return }
+    let x = e.tx.to_i32()
+    let y = e.ty.to_i32()
+    if rules.is_worker(kind) {
+        if w.res_at(x, y) >= 0 { w.gather_at(n, x, y); return }
+        // A rally point on a field puts the settler to work there.
+        for j in 0..w.ents.len() {
+            let f = w.ents[j]
+            if f.live && f.owner == e.owner && rules.building_role(f.kind) == rules.B_FARM && f.gap(e.tx, e.ty) < 0.1 && w.farm_free(w.ref_of(j), n) {
+                w.ents[n].order = O_FARM
+                w.ents[n].target = w.ref_of(j)
+                return
+            }
+        }
+        w.send(n, O_MOVE, e.tx, e.ty)
+    } else {
+        w.send(n, O_AMOVE, e.tx, e.ty)
+    }
+}
+
+/// Gives a movement order.
+pub fn World.send(mut w: World, i: u64, order: i32, x: f32, y: f32) {
+    w.ents[i].order = order
+    w.ents[i].tx = std.f32.clamp(x, 1.0, N.to_f32() - 1.0)
+    w.ents[i].ty = std.f32.clamp(y, 1.0, N.to_f32() - 1.0)
+    w.ents[i].hx = w.ents[i].x
+    w.ents[i].hy = w.ents[i].y
+    w.ents[i].target = 0
+    w.ents[i].aim = 0
+    w.ents[i].work = 0
+    w.replan(i)
+}
+
+/// Eliminates players without buildings and decides the match. Walls alone do not keep a people alive.
+fn World.judge(mut w: World) {
+    let left: i32 = 0
+    let last: i32 = -1
+    for p in 0..w.players.len() {
+        if !w.players[p].alive { continue }
+        let owner = p.to_i32()
+        // A finished building keeps a people alive; a mere site only while a settler is left to build it.
+        let standing = false
+        let hands = w.count(owner, rules.U_WORKER, true) > 0
+        for e in w.ents { if e.live && e.owner == owner && rules.is_building(e.kind) && !rules.is_wall(e.kind) && (e.done || hands) { standing = true } }
+        if standing { left += 1; last = owner; continue }
+        w.players[p].alive = false
+        w.emit(Ev { what: .Defeated, x: w.players[p].home_x, y: w.players[p].home_y, owner })
+        for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == owner { w.kill(i) } }
+    }
+    if left <= 1 { w.winner = if left == 1 { last } else { WILD } }
+    if w.players.len() > 0 && w.players[0].human && !w.players[0].alive && w.winner < 0 { w.winner = last }
+}

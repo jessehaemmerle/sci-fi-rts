@@ -1,0 +1,513 @@
+/// Computer players. They use the same commands as the human and differ by level in pace, size and income.
+namespace sim
+
+/// What a computer player wants to own, in order: (building role, count, age needed, settlers needed).
+const PLAN: [(i32, i32, i32, i32); 16] = [
+    (6, 1, 0, 8), (3, 1, 0, 10), (4, 1, 0, 12), (9, 1, 1, 0), (7, 1, 1, 0), (8, 1, 1, 0), (11, 1, 1, 16), (6, 2, 1, 18),
+    (10, 1, 2, 0), (15, 1, 2, 0), (14, 1, 2, 0), (7, 2, 2, 0), (8, 2, 2, 0), (11, 3, 2, 0), (10, 2, 3, 0), (6, 3, 3, 0),
+]
+
+struct Census {
+    workers: i32
+    idle: Vec<u64>
+    /// Settlers on food, wood, ore, Ichor.
+    jobs: [i32; 4]
+    army: Vec<u32>
+    /// Housing worth of the army.
+    force: i32
+    rams: i32
+    have: [i32; 16]
+    sites: i32
+}
+
+fn World.census(w: World, owner: i32) -> Census {
+    let c = Census { workers: 0, idle: [], jobs: [0, 0, 0, 0], army: [], force: 0, rams: 0, have: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], sites: 0 }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner { continue }
+        let b = rules.building_role(e.kind)
+        if b >= 0 {
+            c.have[b.to_u64()] += 1
+            if !e.done && !rules.is_wall(e.kind) { c.sites += 1 }
+        } else if rules.is_worker(e.kind) {
+            c.workers += 1
+            if e.order == O_IDLE { c.idle.push(i) } else if e.order == O_FARM { c.jobs[0] += 1 } else if e.order == O_GATHER || e.order == O_RETURN { c.jobs[e.carry.to_u64()] += 1 } else if e.order == O_ATTACK { c.jobs[0] += 1 }
+        } else {
+            c.army.push(w.ref_of(i))
+            c.force += rules.def(e.kind).pop
+            if e.kind == rules.U_RAM { c.rams += 1 }
+        }
+    }
+    c
+}
+
+fn World.think(mut w: World, p: u64) {
+    let level = w.players[p].level
+    let pace: i32 = match level { 0 => 40, 1 => 24, _ => 14 }
+    if (w.tick + p.to_i32() * 5) % pace != 0 { return }
+    let owner = p.to_i32()
+    let c = w.census(owner)
+    w.think_work(p, c)
+    let saving = w.think_grow(p, c)
+    w.think_train(p, c, saving)
+    if w.roll(4) == 0 { w.think_techs(p) }
+    w.think_war(p, c)
+}
+
+/// How many settlers a computer player wants at its age.
+fn World.crew(w: World, p: u64) -> i32 {
+    let a = w.players[p].age
+    match w.players[p].level { 0 => 13 + a * 4, 1 => 17 + a * 7, _ => 19 + a * 9 }
+}
+
+/// Shares of the settlers that should work on food, wood, ore and Ichor.
+fn World.shares(w: World, p: u64) -> [i32; 4] {
+    match w.players[p].age { 0 => [50, 38, 0, 12], 1 => [42, 30, 6, 22], _ => [38, 26, 10, 26] }
+}
+
+fn World.think_work(mut w: World, p: u64, c: Census) {
+    let owner = p.to_i32()
+    let share = w.shares(p)
+    // Full stores need fewer hands.
+    for k in 0..4u64 {
+        let stock = w.players[p].res[k]
+        if stock > 900 { share[k] = (share[k] + 2) / 3 } else if stock > 450 { share[k] = share[k] * 2 / 3 }
+    }
+    let jobs = c.jobs
+    // Idle hands go where the need is greatest.
+    for i in c.idle {
+        let pick: u64 = 0
+        let low: i32 = 99999
+        for k in 0..4u64 {
+            if share[k] == 0 { continue }
+            let load = (jobs[k] * 1000 + 500) / share[k]
+            if load < low { low = load; pick = k }
+        }
+        if w.employ(p, i, pick.to_i32()) { jobs[pick] += 1 } else if w.employ(p, i, rules.WOOD) { jobs[1] += 1 }
+    }
+    // One settler at a time moves from the fullest trade to the emptiest.
+    if c.idle.len() == 0 && c.workers >= 8 && w.roll(4) == 0 {
+        let most: u64 = 0
+        let least: u64 = 0
+        for k in 0..4u64 {
+            if share[k] == 0 { continue }
+            if jobs[k] * share[most] > jobs[most] * share[k] { most = k }
+            if jobs[k] * share[least] < jobs[least] * share[k] { least = k }
+        }
+        if most != least && (jobs[most] - 2) * share[least] > (jobs[least] + 1) * share[most] {
+            for i in 0..w.ents.len() {
+                let e = w.ents[i]
+                if e.live && e.owner == owner && rules.is_worker(e.kind) && (e.order == O_GATHER || e.order == O_FARM) && e.carry == most.to_i32() && e.cargo < 3 {
+                    let _ = w.employ(p, i, least.to_i32())
+                    break
+                }
+            }
+        }
+    }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner { continue }
+        // Abandoned sites get a new builder.
+        if !e.done {
+            let r = w.ref_of(i)
+            let manned = false
+            for b in w.ents { if b.live && b.order == O_BUILD && b.target == r { manned = true } }
+            if !manned && w.builder(owner, e.x, e.y) is .Some(b) { w.order_build([b], r) }
+        }
+        // Damaged buildings are patched up once the danger has passed.
+        if e.done && rules.is_building(e.kind) && e.hp * 2 < rules.def(e.kind).hp && w.tick - w.players[p].alarm > 300 && w.roll(6) == 0 {
+            if w.builder(owner, e.x, e.y) is .Some(b) { w.order_build([b], w.ref_of(i)) }
+        }
+    }
+    if c.workers < w.crew(p) {
+        for i in 0..w.ents.len() {
+            let e = w.ents[i]
+            if e.live && e.done && e.owner == owner && rules.building_role(e.kind) == rules.B_HQ && w.queues[i].len() == 0 { let _ = w.train(w.ref_of(i), rules.U_WORKER) }
+        }
+    }
+    w.think_depots(p, c)
+    if w.players[p].level > 0 && c.have[15] > 0 && w.roll(8) == 0 { w.think_relics(p) }
+}
+
+/// Puts one settler on a trade. Answers false when there is nothing to do there.
+fn World.employ(mut w: World, p: u64, i: u64, res: i32) -> bool {
+    let owner = p.to_i32()
+    let hx = w.players[p].home_x
+    let hy = w.players[p].home_y
+    let e = w.ents[i]
+    if res != rules.FOOD {
+        if w.nearest_res(hx, hy, 24.0, res) is .Some(k) {
+            // Start at the home side of the deposit, then spread out from where the settler stands.
+            if dist(e.x, e.y, k.0.to_f32(), k.1.to_f32()) < 12.0 && w.nearest_res(e.x, e.y, 12.0, res) is .Some(n) { w.gather_at(i, n.0, n.1) } else { w.gather_at(i, k.0, k.1) }
+            return true
+        }
+        // Far deposits are better than none.
+        if w.nearest_res(hx, hy, 70.0, res) is .Some(k) { w.gather_at(i, k.0, k.1); return true }
+        return false
+    }
+    if w.nearest_res(hx, hy, 15.0, rules.FOOD) is .Some(k) { w.gather_at(i, k.0, k.1); return true }
+    // Game close to home.
+    for j in 0..w.ents.len() {
+        let g = w.ents[j]
+        if g.live && g.kind == rules.GRAZER && dist(g.x, g.y, hx, hy) < 15.0 { w.order_attack([w.ref_of(i)], w.ref_of(j)); return true }
+    }
+    for j in 0..w.ents.len() {
+        let f = w.ents[j]
+        if f.live && f.owner == owner && rules.building_role(f.kind) == rules.B_FARM && w.farm_free(w.ref_of(j), i) { w.order_farm([w.ref_of(i)], w.ref_of(j)); return true }
+    }
+    if w.afford(owner, w.price(owner, rules.building(rules.B_FARM))) != OK { return false }
+    let .Some(s) = w.site_for(p, rules.B_FARM) else { return false }
+    w.build(owner, [w.ref_of(i)], rules.B_FARM, s.0, s.1) == OK
+}
+
+/// Builds a camp next to a deposit that is a long walk from the nearest store.
+fn World.think_depots(mut w: World, p: u64, c: Census) {
+    let owner = p.to_i32()
+    if c.sites >= 2 || w.players[p].res[1] < 100 { return }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner || !rules.is_worker(e.kind) || e.order != O_GATHER { continue }
+        if c.jobs[e.carry.to_u64()] < 3 { continue }
+        let role = rules.depot_for(e.carry)
+        if c.have[role.to_u64()] >= 4 { continue }
+        let .Some(h) = w.nearest_depot(owner, e.carry, e.tx, e.ty) else { continue }
+        if w.ents[h].gap(e.tx, e.ty) < 6.5 { continue }
+        // A camp on its way counts.
+        let coming = false
+        for s in w.ents { if s.live && s.owner == owner && !s.done && rules.building_role(s.kind) == role && dist(s.x, s.y, e.tx, e.ty) < 9.0 { coming = true } }
+        if coming { continue }
+        // Of the free spots around the deposit, the one nearest home saves the most walking.
+        let kind = rules.building(role)
+        let best: f32 = 9999.0
+        let spot: Option<(i32, i32)> = .None
+        for r in 2i32..6 {
+            for k in 0i32..8 * r {
+                let (dx, dy) = ring_at(r, k)
+                let x = e.tx.to_i32() + dx
+                let y = e.ty.to_i32() + dy
+                let d = dist(x.to_f32(), y.to_f32(), w.players[p].home_x, w.players[p].home_y) + r.to_f32() * 2.0
+                if d < best && w.roomy(kind, x, y, 2) { best = d; spot = .Some((x, y)) }
+            }
+        }
+        if spot is .Some(q) { let _ = w.build(owner, [w.ref_of(i)], role, q.0, q.1) }
+        return
+    }
+}
+
+/// Sends a settler for a relic that lies unguarded within reach.
+fn World.think_relics(mut w: World, p: u64) {
+    let owner = p.to_i32()
+    for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == owner && (w.ents[i].order == O_FETCH || w.ents[i].relic) { return } }
+    for j in 0..w.ents.len() {
+        let r = w.ents[j]
+        if !r.live || r.kind != rules.RELIC || dist(r.x, r.y, w.players[p].home_x, w.players[p].home_y) > 34.0 { continue }
+        let safe = true
+        for o in w.ents { if o.live && o.kind == rules.RIPPER && dist(o.x, o.y, r.x, r.y) < 7.0 { safe = false } }
+        if !safe { continue }
+        if w.builder(owner, r.x, r.y) is .Some(b) { w.order_fetch([b], w.ref_of(j)) }
+        return
+    }
+}
+
+/// A settler near a point that can leave its job.
+fn World.builder(w: World, owner: i32, x: f32, y: f32) -> Option<u32> {
+    let best: f32 = 9999.0
+    let hit: Option<u32> = .None
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner || !rules.is_worker(e.kind) || e.order == O_BUILD || e.order == O_FETCH || e.order == O_STOW || e.relic { continue }
+        let d = dist(e.x, e.y, x, y) + (if e.cargo > 0 { 4.0 } else { 0.0 }) + (if e.order == O_FARM { 6.0 } else { 0.0 })
+        if d < best { best = d; hit = .Some(w.ref_of(i)) }
+    }
+    hit
+}
+
+/// Houses, the building plan, ages and technologies. Answers what it is saving up for.
+fn World.think_grow(mut w: World, p: u64, c: Census) -> [i32; 4] {
+    let owner = p.to_i32()
+    let q_age = w.players[p].age
+    let level = w.players[p].level
+    let none: [i32; 4] = [0, 0, 0, 0]
+    // The next age, as soon as the settlers are there.
+    if q_age < 3 && c.workers >= w.crew(p) - 2 - q_age * 2 && !w.researching(owner, q_age) {
+        let state = w.tech_state(owner, q_age)
+        if state == OK {
+            for i in 0..w.ents.len() {
+                let e = w.ents[i]
+                if e.live && e.done && e.owner == owner && rules.building_role(e.kind) == rules.B_HQ && w.research(w.ref_of(i), q_age) == OK { return none }
+            }
+        }
+        if state >= NO_FOOD && state <= NO_ICHOR && (q_age < 2 || level > 0) { return w.tech_price(owner, q_age) }
+    }
+    if c.sites >= 2 { return none }
+    let makers = c.have[6] + c.have[7] + c.have[8] + c.have[10] + c.have[14]
+    let houses = rules.building(rules.B_HOUSE)
+    let want: Vec<i32> = []
+    if c.have[0] == 0 { want.push(rules.B_HQ) }
+    if w.players[p].cap < rules.POP_MAX && w.players[p].used + 3 + makers * 2 >= w.players[p].cap && w.count(owner, houses, false) == w.count(owner, houses, true) { want.push(rules.B_HOUSE) }
+    let items: u64 = match level { 0 => 10, 1 => 14, _ => 16 }
+    for k in 0..items {
+        let (r, n, age, crew) = PLAN[k]
+        if c.have[r.to_u64()] < n && q_age >= age && c.workers >= crew { want.push(r) }
+    }
+    // Two buildings of the age are needed to move on; a silo is the cheapest.
+    if q_age == 0 && !w.age_ready(owner, 0) && c.have[2] == 0 && c.workers >= 12 { want.push(rules.B_SILO) }
+    // Idle wealth becomes more barracks, ranges and stables.
+    let rich = w.players[p].res[0] > 500 && w.players[p].res[1] > 500
+    if rich && makers < 4 + level * 3 { want.push(match w.roll(3) { 0 => rules.B_BARRACKS, 1 => if q_age >= 1 { rules.B_RANGE } else { rules.B_BARRACKS }, _ => if q_age >= 1 { rules.B_STABLE } else { rules.B_BARRACKS } }) }
+    // The first wish that fits somewhere is built; a wish there is no room for must not hold up the rest.
+    for role in want {
+        let cost = w.price(owner, rules.building(role))
+        if w.afford(owner, cost) != OK { return cost }
+        if w.site_for(p, role) is .Some(s) {
+            let .Some(b) = w.builder(owner, s.0.to_f32(), s.1.to_f32()) else { return none }
+            // Only where the builder can walk to.
+            let .Some(i) = w.find(b) else { return none }
+            let size = rules.def(rules.building(role)).size
+            let way: Vec<i32> = []
+            w.walker = owner
+            if w.route(w.ents[i].x.to_i32(), w.ents[i].y.to_i32(), (s.0, s.1, s.0 + size, s.1 + size), 1, mut way) { let _ = w.build(owner, [b], role, s.0, s.1) }
+            return none
+        }
+    }
+    none
+}
+
+/// Buys the cheapest useful technology when nothing else needs the money.
+fn World.think_techs(mut w: World, p: u64) {
+    let owner = p.to_i32()
+    if w.players[p].level == 0 && w.roll(3) != 0 { return }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || !e.done || e.owner != owner || w.queues[i].len() > 0 { continue }
+        let role = rules.building_role(e.kind)
+        for t in rules.T_WEAPON..rules.TECHS {
+            if rules.tech(t).at == role && w.research(w.ref_of(i), t) == OK { return }
+        }
+    }
+}
+
+/// Chooses where to put a building.
+fn World.site_for(mut w: World, p: u64, role: i32) -> Option<(i32, i32)> {
+    let kind = rules.building(role)
+    let s = rules.def(kind).size
+    let hx = w.players[p].home_x
+    let hy = w.players[p].home_y
+    // Towers and fortresses face the middle of the map, everything else rings the colony centre.
+    let cx = hx.to_i32() - s / 2
+    let cy = hy.to_i32() - s / 2
+    let front = role == rules.B_TOWER || role == rules.B_CASTLE
+    if front {
+        let d = std.f32.max(dist(hx, hy, 40.0, 40.0), 1.0)
+        cx += ((40.0 - hx) / d * 7.5).to_i32() + w.roll(7) - 3
+        cy += ((40.0 - hy) / d * 7.5).to_i32() + w.roll(7) - 3
+    }
+    for r in (if front { 0i32 } else if role == rules.B_FARM { 3i32 } else if role == rules.B_HOUSE { 7i32 } else { 4i32 })..24 {
+        let from = w.roll(8 * r + 1)
+        for k in 0i32..8 * r + 1 {
+            let (dx, dy) = ring_at(r, (k + from) % (8 * r + 1))
+            let x = cx + dx
+            let y = cy + dy
+            if w.roomy(kind, x, y, s) { return .Some((x, y)) }
+        }
+    }
+    .None
+}
+
+/// The k-th tile of the square ring with radius r.
+fn ring_at(r: i32, k: i32) -> (i32, i32) {
+    if r == 0 { return (0, 0) }
+    let side = k / (2 * r)
+    let o = k % (2 * r)
+    match side { 0 => (-r + o, -r), 1 => (r, -r + o), 2 => (r - o, r), _ => (-r, r - o) }
+}
+
+/// Room for a building and a walkway around it, away from the deposits.
+fn World.roomy(w: World, kind: i32, x: i32, y: i32, s: i32) -> bool {
+    if !w.can_place(kind, x, y) { return false }
+    let field = rules.building_role(kind) == rules.B_FARM
+    // The walkway must stay clear of plots that are only staked out, or the colony walls itself in.
+    if !field && w.staked(x - 1, y - 1, x + s + 1, y + s + 1) { return false }
+    for ty in y - 1..y + s + 1 { for tx in x - 1..x + s + 1 { if !w.free(tx, ty) && !field { return false } } }
+    for ty in std.num.max(y - 2, 0)..std.num.min(y + s + 2, N) {
+        for tx in std.num.max(x - 2, 0)..std.num.min(x + s + 2, N) {
+            let t = w.tiles[at(tx, ty)]
+            if t == T_CRYSTAL || t == T_ROCK || t == T_BUSH { return false }
+        }
+    }
+    true
+}
+
+fn World.think_train(mut w: World, p: u64, c: Census, saving: [i32; 4]) {
+    let owner = p.to_i32()
+    let level = w.players[p].level
+    let age = w.players[p].age
+    // A thin army comes before new walls and ages.
+    let floor = match level { 0 => 3, 1 => 6, _ => 10 } + age * 3
+    let thin = c.force < floor
+    // The economy comes first until it stands.
+    if c.workers < 8 { return }
+    let depth: u64 = if w.players[p].res[0] > 1200 { 3 } else if level > 0 && w.players[p].res[0] > 500 { 2 } else { 1 }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || !e.done || e.owner != owner || w.queues[i].len() >= depth { continue }
+        let kind: i32 = match rules.building_role(e.kind) {
+            6 => if age == 0 || w.roll(10) < 6 { rules.U_GUARD } else { rules.U_LANCER }
+            7 => rules.U_ARCHER
+            8 => if age >= 2 { rules.U_KNIGHT } else if w.roll(3) == 0 { rules.U_SCOUT } else { -1 }
+            10 => if c.rams < 2 + w.players[p].wave / 2 || w.roll(2) == 0 { rules.U_RAM } else { rules.U_THROWER }
+            14 => rules.U_UNIQUE + w.players[p].civ
+            _ => -1
+        }
+        if kind < 0 { continue }
+        let cost = w.price(owner, kind)
+        let ok = true
+        // Settlers are trained from the same food.
+        if c.workers < w.crew(p) && w.players[p].res[0] - cost[0] < 50 && cost[0] > 0 { ok = false }
+        if !thin { for k in 0..4u64 { if saving[k] > 0 && w.players[p].res[k] - cost[k] < saving[k] { ok = false } } }
+        if ok { let _ = w.train(w.ref_of(i), kind) }
+    }
+}
+
+/// Where the army of `p` gathers: in front of the base.
+fn World.muster(w: World, p: u64) -> (f32, f32) {
+    let hx = w.players[p].home_x
+    let hy = w.players[p].home_y
+    let d = std.f32.max(dist(hx, hy, 40.0, 40.0), 1.0)
+    (hx + (40.0 - hx) / d * 8.0, hy + (40.0 - hy) / d * 8.0)
+}
+
+fn World.think_war(mut w: World, p: u64, c: Census) {
+    let owner = p.to_i32()
+    let level = w.players[p].level
+    let (mx, my) = w.muster(p)
+    // Defend first.
+    let alarm = w.tick - w.players[p].alarm < 150
+    let ax = w.players[p].alarm_x
+    let ay = w.players[p].alarm_y
+    let near_home = false
+    for e in w.ents { if e.live && e.owner == owner && rules.is_building(e.kind) && dist(e.x, e.y, ax, ay) < 9.0 { near_home = true } }
+    if alarm && (near_home || dist(ax, ay, w.players[p].home_x, w.players[p].home_y) < 26.0) {
+        for r in c.army {
+            let .Some(i) = w.find(r) else { continue }
+            if w.ents[i].raid { continue }
+            if w.ents[i].aim == 0 && dist(w.ents[i].x, w.ents[i].y, ax, ay) > 4.0 { w.send(i, O_AMOVE, ax, ay) }
+        }
+    }
+    let first: i32 = match level { 0 => 540, 1 => 400, _ => 300 } * rules.TPS
+    let wave = w.players[p].wave
+    let need: i32 = std.num.min(match level { 0 => 6 + wave * 3, 1 => 10 + wave * 5, _ => 16 + wave * 7 }, 50)
+    // The longer the quiet, the smaller the force it dares to send.
+    let quiet = (w.tick - std.num.max(w.players[p].rested, first)) / (rules.TPS * 6)
+    let need: i32 = std.num.max(need - std.num.max(quiet - 15, 0), 6)
+    // Without workers, or after five idle minutes, everyone goes: waiting would only drag the match out.
+    let last_stand = c.workers == 0 || quiet > 50
+    let need: i32 = if last_stand { std.num.clamp(c.force, 1, need) } else { need }
+    // No need to wait for a host when the enemy has none.
+    let foe_now = w.players[p].foe
+    let foe_force: i32 = if foe_now >= 0 { w.census(foe_now).force } else { 0 }
+    let need: i32 = if foe_now >= 0 && w.tick > first { std.num.min(need, foe_force * 3 / 2 + 6) } else { need }
+    // With crushing numbers everyone marches.
+    // Late in the match waiting is over: whoever is not clearly weaker marches with everything.
+    let late = w.tick > 36 * 60 * rules.TPS
+    let crush = foe_now >= 0 && w.tick > first && (c.force >= foe_force * 2 + 8 || late && c.force >= 10 && c.force * 4 >= foe_force * 3)
+    let need: i32 = if crush { c.force } else { need }
+    let stay: i32 = if crush || last_stand { 0 } else { 4 + level * 2 }
+    let raiders: i32 = 0
+    for r in c.army { if w.find(r) is .Some(i) { if w.ents[i].raid { raiders += rules.def(w.ents[i].kind).pop } } }
+    if !w.players[p].attacking {
+        // A home guard stays behind.
+        if w.tick > first && c.force >= need + stay {
+            w.players[p].attacking = true
+            w.players[p].launched = need
+            w.players[p].wave_at = w.tick
+            w.players[p].wave += 1
+            w.players[p].foe = w.pick_foe(p)
+            let sent: i32 = 0
+            for r in c.army {
+                let .Some(i) = w.find(r) else { continue }
+                // Everyone but the home guard goes.
+                if sent >= std.num.max(need, c.force - stay) { break }
+                w.ents[i].raid = true
+                w.ents[i].order = O_IDLE
+                sent += rules.def(w.ents[i].kind).pop
+            }
+            return
+        }
+    } else if raiders * 10 < w.players[p].launched * 3 {
+        // Fall back when the wave is broken.
+        w.players[p].attacking = false
+        w.players[p].rested = w.tick
+        for r in c.army {
+            let .Some(i) = w.find(r) else { continue }
+            if w.ents[i].raid { w.send(i, O_MOVE, mx, my); w.ents[i].raid = false }
+        }
+        return
+    }
+    // A wave that is still out after two and a half minutes gets everyone who stayed behind.
+    if w.players[p].attacking && w.tick - w.players[p].wave_at > 150 * rules.TPS {
+        w.players[p].wave_at = w.tick
+        w.players[p].launched = c.force
+        for r in c.army { if w.find(r) is .Some(i) { if !w.ents[i].raid { w.ents[i].raid = true; w.ents[i].order = O_IDLE } } }
+    }
+    let foe = w.players[p].foe
+    if w.players[p].attacking && (foe < 0 || !w.players[foe.to_u64()].alive) { w.players[p].foe = w.pick_foe(p); return }
+    for r in c.army {
+        let .Some(i) = w.find(r) else { continue }
+        let e = w.ents[i]
+        if e.order != O_IDLE || e.aim != 0 { continue }
+        if e.raid && w.players[p].attacking {
+            if w.nearest_building(foe, e.x, e.y) is .Some(t) {
+                let g = w.ents[t]
+                // Standing idle next to the nearest one means it cannot be got at: try any other.
+                if g.gap(e.x, e.y) < 4.0 { if w.any_building(foe) is .Some(o) { g = w.ents[o] } }
+                w.send(i, O_AMOVE, g.x, g.y)
+            }
+        } else if dist(e.x, e.y, mx, my) > 6.0 {
+            w.send(i, O_AMOVE, mx, my)
+        }
+    }
+}
+
+/// The closest living rival; higher levels sometimes pick on the human.
+fn World.pick_foe(mut w: World, p: u64) -> i32 {
+    let best: f32 = 9999.0
+    let hit: i32 = -1
+    for q in 0..w.players.len() {
+        if q == p || !w.players[q].alive { continue }
+        let d = dist(w.players[p].home_x, w.players[p].home_y, w.players[q].home_x, w.players[q].home_y) + w.frac() * 30.0
+        if d < best { best = d; hit = q.to_i32() }
+    }
+    hit
+}
+
+/// A random building of an owner that is not a wall.
+fn World.any_building(mut w: World, owner: i32) -> Option<u64> {
+    let all: Vec<u64> = []
+    for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == owner && rules.is_building(w.ents[i].kind) && !rules.is_wall(w.ents[i].kind) { all.push(i) } }
+    if all.len() == 0 { .None } else { .Some(all[w.roll(all.len().to_i32()).to_u64()]) }
+}
+
+pub fn World.nearest_building(w: World, owner: i32, x: f32, y: f32) -> Option<u64> {
+    let best: f32 = 9999.0
+    let hit: Option<u64> = .None
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner || !rules.is_building(e.kind) || rules.is_wall(e.kind) { continue }
+        let d = dist(e.x, e.y, x, y)
+        if d < best { best = d; hit = .Some(i) }
+    }
+    hit
+}
+
+
+/// One row of figures for the balance tool.
+pub fn World.sheet(w: World, p: u64) -> [i32; 16] {
+    let c = w.census(p.to_i32())
+    let q = w.players[p]
+    let h = c.have
+    [
+        c.workers, c.force, q.age, h[1], h[2] + h[3] + h[4], h[5], h[6] * 1000 + h[7] * 100 + h[8] * 10 + h[10], c.sites * 1000 + h[9] * 100 + h[14] * 10 + h[15], q.res[0], q.res[1], q.res[2], q.res[3], q.wave, q.kills
+        c.jobs[0] * 1000000 + c.jobs[1] * 10000 + c.jobs[2] * 100 + c.jobs[3], q.weapon * 10 + q.armor,
+    ]
+}

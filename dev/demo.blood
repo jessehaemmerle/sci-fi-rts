@@ -1,0 +1,27 @@
+/// Development build with staged battles, for looking at things. Not part of the game.
+namespace demo
+
+@export("ic_stage")
+pub fn ic_stage(h: u64, scene: i32) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    a.stage(scene)
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    1
+}
+
+@export("ic_demo_root")
+pub fn root(flag: u32) -> u32 { ichor.root(flag) + (if flag == 0x4943_4852 { let w: [f32; 1] = [0.0f32]; ic_stage(0, 0) + ic_listen(0, mut w) } else { 0 }) }
+
+/// Renders one sound (or music when `id` is negative: -1 Synode calm, -2 Drift calm, -3/-4 at war) into `out`.
+@export("ic_listen")
+pub fn ic_listen(id: i32, mut out: [f32]) -> u32 {
+    let s = audio.Synth.new()
+    if id >= 0 { s.volume(0, 10); s.play(id, 0.7, 0.0, 1.0) } else { s.volume(10, 0) }
+    let k: u64 = 0
+    while k + 2048 <= out.len() {
+        if id < 0 { s.mood((-1 - id) % 2, if id < -2 { 0.9 } else { 0.2 }, id < -2) }
+        s.render(mut out[k..k + 2048])
+        k += 2048
+    }
+    1
+}

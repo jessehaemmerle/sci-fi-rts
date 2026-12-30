@@ -1,0 +1,405 @@
+/// All sound is synthesised here, sample by sample: effects, unit voices, and a score that follows the god's pulse.
+namespace audio
+
+pub const RATE: f32 = 32000.0
+
+// Sounds.
+pub const CLICK: i32 = 0
+pub const DENY: i32 = 1
+pub const BOLT: i32 = 2
+pub const CANNON: i32 = 3
+pub const RAIL: i32 = 4
+pub const FLAME: i32 = 5
+pub const MORTAR: i32 = 6
+pub const SPIT: i32 = 7
+pub const BLADE: i32 = 8
+pub const BOOM: i32 = 9
+pub const SQUELCH: i32 = 10
+pub const DEATH: i32 = 11
+pub const COLLAPSE: i32 = 12
+pub const BUILT: i32 = 13
+pub const PLACE: i32 = 14
+pub const READY_S: i32 = 15
+pub const READY_D: i32 = 16
+pub const PICK: i32 = 17
+pub const ALARM: i32 = 18
+pub const STIR: i32 = 19
+pub const HEART: i32 = 20
+pub const LITANY: i32 = 21
+pub const WHISTLE: i32 = 22
+pub const YES_S: i32 = 23
+pub const YES_D: i32 = 24
+pub const WAR_S: i32 = 25
+pub const WAR_D: i32 = 26
+pub const VICTORY: i32 = 27
+pub const DEFEAT: i32 = 28
+
+/// One sounding layer of an effect. Times in seconds, frequencies in Hz.
+@derive(Copy)
+struct Voice {
+    /// Starts this many seconds late.
+    wait: f32 = 0.0
+    t: f32 = 0.0
+    len: f32 = 0.1
+    attack: f32 = 0.002
+    /// 0 sine, 1 saw, 2 square, 3 noise, 4 vowel
+    wave: i32 = 0
+    f0: f32 = 440.0
+    f1: f32 = 440.0
+    /// Filter cutoff at start and end; 0 leaves the sound open.
+    c0: f32 = 0.0
+    c1: f32 = 0.0
+    gain: f32 = 0.5
+    pan: f32 = 0.0
+    phase: f32 = 0.0
+    lp: f32 = 0.0
+    bp: f32 = 0.0
+    lp2: f32 = 0.0
+    bp2: f32 = 0.0
+    /// Slow wobble of the pitch.
+    vib: f32 = 0.0
+    vowel: i32 = 0
+    music: bool = false
+}
+
+pub struct Synth {
+    voices: Vec<Voice>
+    rng: u32
+    music: f32
+    sound: f32
+    faction: i32
+    pulse: f32
+    danger: f32
+    war: bool
+    /// Position within the score.
+    step: i32
+    to_step: f32
+    delay: Vec<f32>
+    head: u64
+    tilt: f32
+    last: [f32; 32]
+}
+
+pub fn Synth.new() -> Synth {
+    Synth {
+        voices: [], rng: 4711, music: 0.5, sound: 0.6, faction: 0, pulse: 0.1, danger: 0.0, war: false, step: 0, to_step: 0.0
+        delay: Vec.filled<f32>(24000, 0.0f32), head: 0, tilt: 0.0, last: [-1.0; 32]
+    }
+}
+
+@overflow(wrap)
+fn Synth.rnd(mut s: Synth) -> f32 {
+    s.rng = s.rng * 1664525 + 1013904223
+    (s.rng >> 8).to_f32() / 16777216.0
+}
+
+pub fn Synth.volume(mut s: Synth, music: i32, sound: i32) {
+    s.music = music.to_f32() / 10.0
+    s.sound = sound.to_f32() / 10.0
+}
+
+/// Tells the score what is going on.
+pub fn Synth.mood(mut s: Synth, faction: i32, pulse: f32, war: bool) {
+    s.faction = faction
+    s.pulse = pulse
+    s.war = war
+}
+
+fn Synth.add(mut s: Synth, v: Voice) {
+    let max: u64 = if v.music { 60 } else { 44 }
+    if s.voices.len() < max { s.voices.push(v) }
+}
+
+/// Plays an effect. Similar sounds within a blink of each other are merged.
+pub fn Synth.play(mut s: Synth, id: i32, gain: f32, pan: f32, pitch: f32) {
+    if s.sound <= 0.0 { return }
+    let slot = id.to_u64()
+    let pause: f32 = match id { 2 | 3 | 4 | 8 | 17 => 0.045, 9 | 11 | 10 => 0.06, 23 | 24 | 25 | 26 => 0.25, 5 => 0.12, _ => 0.03 }
+    if s.last[slot] > 0.0 { return }
+    s.last[slot] = pause
+    let g = gain
+    let p = pitch
+    match id {
+        0 => s.add(Voice { len: 0.05, wave: 2, f0: 900.0 * p, f1: 500.0 * p, c0: 2600.0, c1: 900.0, gain: g * 0.4, pan })
+        1 => { for k in 0i32..2 { s.add(Voice { wait: k.to_f32() * 0.1, len: 0.09, wave: 2, f0: 170.0, f1: 140.0, c0: 900.0, c1: 500.0, gain: g * 0.6, pan }) } }
+        2 => {
+            s.add(Voice { len: 0.09, wave: 3, c0: 5200.0 * p, c1: 900.0, gain: g * 0.9, pan })
+            s.add(Voice { len: 0.07, wave: 2, f0: 520.0 * p, f1: 110.0, c0: 2600.0, c1: 500.0, gain: g * 0.5, pan })
+        }
+        3 => {
+            s.add(Voice { len: 0.16, wave: 3, c0: 2600.0 * p, c1: 400.0, gain: g * 1.2, pan })
+            s.add(Voice { len: 0.15, wave: 0, f0: 190.0 * p, f1: 48.0, gain: g * 1.0, pan })
+        }
+        4 => {
+            s.add(Voice { len: 0.24, wave: 1, f0: 2400.0 * p, f1: 130.0, c0: 6500.0, c1: 900.0, gain: g * 0.45, pan })
+            s.add(Voice { len: 0.07, wave: 3, c0: 7500.0, c1: 3000.0, gain: g * 0.9, pan })
+        }
+        5 => s.add(Voice { len: 0.42, attack: 0.06, wave: 3, c0: 700.0, c1: 1900.0 * p, gain: g * 1.0, pan })
+        6 => {
+            s.add(Voice { len: 0.3, wave: 0, f0: 130.0 * p, f1: 36.0, gain: g * 1.3, pan })
+            s.add(Voice { len: 0.24, wave: 3, c0: 1800.0, c1: 180.0, gain: g * 1.0, pan })
+        }
+        7 => s.add(Voice { len: 0.2, wave: 3, c0: 900.0 * p, c1: 3400.0, gain: g * 0.7, pan })
+        8 => {
+            s.add(Voice { len: 0.08, wave: 3, c0: 6800.0 * p, c1: 4200.0, gain: g * 0.6, pan })
+            s.add(Voice { len: 0.13, wave: 2, f0: 1700.0 * p, f1: 1500.0, c0: 5200.0, c1: 2200.0, gain: g * 0.14, pan })
+        }
+        9 => s.boom(g, pan, p, 0.55)
+        10 => {
+            s.add(Voice { len: 0.22, wave: 3, c0: 1100.0 * p, c1: 260.0, gain: g * 1.0, pan })
+            s.add(Voice { len: 0.18, wave: 0, f0: 240.0 * p, f1: 70.0, gain: g * 0.6, pan, vib: 0.2 })
+        }
+        11 => {
+            s.add(Voice { len: 0.24, wave: 4, f0: 200.0 * p, f1: 110.0 * p, gain: g * 1.1, pan, vowel: 1 })
+            s.add(Voice { wait: 0.1, len: 0.12, wave: 3, c0: 700.0, c1: 200.0, gain: g * 0.7, pan })
+        }
+        12 => {
+            s.boom(g, pan, 0.6, 1.3)
+            for k in 0i32..5 { let r = s.rnd(); s.add(Voice { wait: 0.15 + k.to_f32() * 0.16 + r * 0.1, len: 0.3, wave: 3, c0: 1400.0 * (0.5 + r), c1: 150.0, gain: g * (0.9 - k.to_f32() * 0.13), pan }) }
+        }
+        13 => { for k in 0i32..3 { s.add(Voice { wait: k.to_f32() * 0.09, len: 0.5, wave: 0, f0: [392.0f32, 493.9, 587.3][k.to_u64()] * p, f1: [392.0f32, 493.9, 587.3][k.to_u64()] * p, gain: g * 0.3, pan }) } }
+        14 => {
+            s.add(Voice { len: 0.18, wave: 0, f0: 120.0, f1: 45.0, gain: g * 1.1, pan })
+            s.add(Voice { len: 0.3, wave: 3, c0: 900.0, c1: 200.0, gain: g * 0.6, pan })
+        }
+        15 => s.bell(330.0 * p, g * 0.5, pan, 1.0, 0.0, false)
+        16 => { for k in 0i32..2 { s.add(Voice { wait: k.to_f32() * 0.09, len: 0.1, wave: 2, f0: [440.0f32, 660.0][k.to_u64()], f1: [440.0f32, 660.0][k.to_u64()], c0: 2600.0, c1: 1500.0, gain: g * 0.35, pan }) } }
+        17 => {
+            s.add(Voice { len: 0.05, wave: 3, c0: 6200.0 * p, c1: 3800.0, gain: g * 0.7, pan })
+            s.add(Voice { len: 0.12, wave: 0, f0: 2100.0 * p, f1: 2000.0 * p, gain: g * 0.4, pan })
+        }
+        18 => { for k in 0i32..4 { s.add(Voice { wait: k.to_f32() * 0.16, len: 0.14, wave: 1, f0: if k % 2 == 0 { 620.0 } else { 465.0 }, f1: if k % 2 == 0 { 600.0 } else { 450.0 }, c0: 2200.0, c1: 1600.0, gain: g * 0.4, pan }) } }
+        19 => {
+            s.add(Voice { len: 1.6, attack: 0.5, wave: 1, f0: 55.0, f1: 41.0, c0: 240.0, c1: 900.0, gain: g * 0.8, pan, vib: 0.05 })
+            s.add(Voice { wait: 0.3, len: 1.3, attack: 0.4, wave: 4, f0: 92.0, f1: 70.0, gain: g * 0.8, pan, vowel: 2, vib: 0.05 })
+        }
+        20 => {
+            for k in 0i32..2 {
+                let w = k.to_f32() * 0.34
+                s.add(Voice { wait: w, len: 0.9, wave: 0, f0: 86.0, f1: 27.0, gain: g * 1.7, pan })
+                s.add(Voice { wait: w, len: 0.3, wave: 3, c0: 520.0, c1: 80.0, gain: g * 1.2, pan })
+            }
+            s.add(Voice { wait: 0.5, len: 2.8, attack: 0.8, wave: 4, f0: 73.0, f1: 55.0, gain: g * 0.9, pan, vowel: 2, vib: 0.03 })
+        }
+        21 => {
+            for k in 0i32..4 {
+                let f = [146.8f32, 220.0, 293.7, 370.0][k.to_u64()]
+                s.add(Voice { wait: k.to_f32() * 0.07, len: 1.9, attack: 0.25, wave: 4, f0: f, f1: f, gain: g * 0.42, pan: -0.5 + k.to_f32() * 0.33, vowel: 0, vib: 0.012 })
+            }
+            s.bell(293.7, g * 0.5, pan, 1.8, 0.0, false)
+        }
+        22 => s.add(Voice { len: 1.7, attack: 0.5, wave: 0, f0: 1900.0, f1: 420.0, gain: g * 0.4, pan, vib: 0.01 })
+        23 => s.chant(g, pan, 118.0 * p, false)
+        24 => s.chatter(g, pan, 176.0 * p, false)
+        25 => s.chant(g, pan, 132.0 * p, true)
+        26 => s.chatter(g, pan, 200.0 * p, true)
+        27 => {
+            for k in 0i32..5 {
+                let f = [293.7f32, 370.0, 440.0, 587.3, 740.0][k.to_u64()]
+                s.add(Voice { wait: k.to_f32() * 0.17, len: 2.8, attack: 0.03, wave: 1, f0: f, f1: f, c0: 1900.0, c1: 500.0, gain: g * 0.2, pan: -0.4 + k.to_f32() * 0.2, vib: 0.004 })
+                s.bell(f, g * 0.24, pan, 2.4, k.to_f32() * 0.17, false)
+            }
+        }
+        _ => {
+            for k in 0i32..4 {
+                let f = [220.0f32, 207.7, 174.6, 110.0][k.to_u64()]
+                s.add(Voice { wait: k.to_f32() * 0.42, len: 1.8, attack: 0.06, wave: 1, f0: f, f1: f * 0.98, c0: 900.0, c1: 220.0, gain: g * 0.4, pan, vib: 0.006 })
+            }
+        }
+    }
+}
+
+fn Synth.boom(mut s: Synth, g: f32, pan: f32, p: f32, len: f32) {
+    s.add(Voice { len, wave: 3, c0: 2400.0 * p, c1: 90.0, gain: g * 1.3, pan })
+    s.add(Voice { len: len * 0.8, wave: 0, f0: 120.0 * p, f1: 30.0, gain: g * 1.3, pan })
+    s.add(Voice { len: 0.05, wave: 3, c0: 8000.0, c1: 3000.0, gain: g * 0.6, pan })
+}
+
+/// Church bell: a handful of inharmonic partials.
+fn Synth.bell(mut s: Synth, f: f32, g: f32, pan: f32, len: f32, wait: f32, music: bool) {
+    s.add(Voice { wait, len, wave: 0, f0: f * 0.5, f1: f * 0.5, gain: g * 0.5, pan, music })
+    s.add(Voice { wait, len: len * 0.8, wave: 0, f0: f, f1: f, gain: g * 0.7, pan, music })
+    s.add(Voice { wait, len: len * 0.6, wave: 0, f0: f * 1.19, f1: f * 1.19, gain: g * 0.4, pan, music })
+    s.add(Voice { wait, len: len * 0.35, wave: 0, f0: f * 2.74, f1: f * 2.74, gain: g * 0.24, pan, music })
+}
+
+/// Synode soldiers intone two or three low vowels.
+fn Synth.chant(mut s: Synth, g: f32, pan: f32, f: f32, angry: bool) {
+    let n: i32 = if angry { 3 } else { 2 }
+    let v = (s.rnd() * 3.0).to_i32()
+    for k in 0i32..n {
+        let up: f32 = if k == 1 { 1.19 } else if k == 2 { 1.33 } else { 1.0 }
+        s.add(Voice { wait: k.to_f32() * 0.13, len: 0.17, attack: 0.02, wave: 4, f0: f * up, f1: f * up * 0.94, gain: g * 1.3, pan, vowel: (v + k) % 3 })
+    }
+    s.add(Voice { len: 0.03, wave: 3, c0: 3200.0, c1: 1500.0, gain: g * 0.3, pan })
+}
+
+/// Drift crews chatter over a bad radio.
+fn Synth.chatter(mut s: Synth, g: f32, pan: f32, f: f32, angry: bool) {
+    let n: i32 = if angry { 4 } else { 3 }
+    for k in 0i32..n {
+        let r = s.rnd()
+        s.add(Voice { wait: 0.03 + k.to_f32() * 0.075, len: 0.08, attack: 0.008, wave: 4, f0: f * (0.85 + r * 0.5), f1: f * (0.9 + r * 0.3), gain: g * 1.2, pan, vowel: (r * 2.99).to_i32() })
+    }
+    s.add(Voice { len: 0.05, wave: 3, c0: 7000.0, c1: 5000.0, gain: g * 0.35, pan })
+    s.add(Voice { wait: 0.06 + n.to_f32() * 0.08, len: 0.06, wave: 3, c0: 7000.0, c1: 4000.0, gain: g * 0.4, pan })
+}
+
+// ── Score ──────────────────────────────────────────────────────────────────────────────────────
+
+fn hz(note: i32) -> f32 { 55.0 * std.f32.pow(2.0, note.to_f32() / 12.0) }
+
+/// Chord roots over eight bars, in semitones above A: a dorian tune and a mixolydian one.
+const ROOTS_S: [i32; 8] = [0, 10, 3, 5, 0, 3, 10, 7]
+const ROOTS_D: [i32; 8] = [5, 3, 10, 5, 5, 0, 3, 10]
+/// Melodies in eighths over four bars; -1 rests.
+const LINE_S: [i32; 32] = [24, -1, 26, 27, 29, -1, 27, 26, 22, -1, 24, 26, 27, -1, 26, -1, 27, -1, 29, 31, 34, -1, 31, 29, 29, -1, 27, 26, 24, -1, -1, -1]
+const LINE_D: [i32; 32] = [29, -1, 33, 34, 36, -1, 34, 33, 31, -1, 27, -1, 31, 34, -1, -1, 34, -1, 36, 38, 36, -1, 34, 33, 29, -1, 31, 33, 29, -1, -1, -1]
+
+/// One sixteenth of music: a lute, a flute and a hand drum, like a camp fire far from home.
+fn Synth.compose(mut s: Synth) {
+    let n = s.step
+    s.step += 1
+    let b = n % 16
+    let bar = n / 16
+    let part = bar / 8 % 4
+    let first = s.faction == 0
+    let d = s.danger
+    let root = if first { ROOTS_S[(bar % 8).to_u64()] } else { ROOTS_D[(bar % 8).to_u64()] }
+    let third: i32 = if root == 0 || root == 7 { 3 } else { 4 }
+    // A soft drone under everything.
+    if b == 0 {
+        let f = hz(root - (if root > 6 { 12 } else { 0 }))
+        s.add(Voice { len: 16.0 * s.beat_len(), attack: 0.2, wave: 1, f0: f, f1: f, c0: 260.0, c1: 140.0, gain: 0.16, music: true })
+    }
+    // The lute picks the chord apart.
+    if b % 2 == 0 && (part != 3 || b % 4 == 0) {
+        let step: i32 = match b / 2 % 8 { 0 => 0, 1 => 7, 2 => 12, 3 => third + 12, 4 => 7, 5 => 12, 6 => third + 12, _ => 7 }
+        let f = hz(12 + root + step)
+        s.add(Voice { len: 0.55, attack: 0.002, wave: 2, f0: f, f1: f, c0: 2600.0, c1: 420.0, gain: 0.075, pan: -0.3, music: true })
+    }
+    // The flute enters after the first verse; it rests while the drums speak.
+    if part != 0 && d < 0.7 {
+        let k = (n % 64 / 2).to_u64()
+        if b % 2 == 0 {
+            let note = if first { LINE_S[k] } else { LINE_D[k] }
+            if note >= 0 {
+                let f = hz(note + (if part == 3 && first { 12 } else { 0 }))
+                s.add(Voice { len: 0.6, attack: 0.04, wave: 1, f0: f, f1: f, c0: 1500.0, c1: 700.0, gain: 0.06, pan: 0.3, vib: 0.007, music: true })
+            }
+        }
+    }
+    // Hand drum and tambourine, livelier with the ages.
+    if b == 0 || b == 8 || s.pulse > 0.4 && b == 11 { s.add(Voice { len: 0.2, wave: 0, f0: 120.0, f1: 62.0, gain: 0.2, pan: -0.1, music: true }) }
+    if part != 0 && (b % 4 == 2 || s.pulse > 0.6 && b % 4 == 3) { s.add(Voice { len: 0.04, wave: 3, c0: 7800.0, c1: 5200.0, gain: 0.045, pan: 0.4, music: true }) }
+    // War drums.
+    if d > 0.35 {
+        if b == 0 || b == 6 || b == 10 { s.add(Voice { len: 0.24, wave: 0, f0: 140.0, f1: 46.0, gain: 0.34 * d, pan: -0.15, music: true }) }
+        if b == 4 || b == 12 || b == 15 && bar % 2 == 1 { s.add(Voice { len: 0.17, wave: 3, c0: 3000.0, c1: 700.0, gain: 0.24 * d, pan: 0.1, music: true }) }
+    }
+}
+
+/// Seconds per sixteenth: 84 to 120 beats a minute.
+fn Synth.beat_len(s: Synth) -> f32 { 15.0 / (84.0 + s.pulse * 20.0 + s.danger * 16.0) }
+
+/// First two formants of ah, oh, oo.
+fn formant(v: i32) -> (f32, f32) { match v { 0 => (730.0, 1090.0), 1 => (560.0, 860.0), _ => (330.0, 760.0) } }
+
+/// Renders interleaved stereo samples.
+pub fn Synth.render(mut s: Synth, mut out: [f32]) {
+    let n = out.len() / 2
+    let secs = n.to_f32() / RATE
+    for i in 0..out.len() { out[i] = 0.0 }
+    for k in 0..32 { if s.last[k] > 0.0 { s.last[k] -= secs } }
+    let want: f32 = if s.war { 1.0 } else { 0.0 }
+    s.danger += (want - s.danger) * std.f32.min(secs * 0.7, 1.0)
+    s.to_step -= secs
+    while s.to_step <= 0.0 {
+        s.compose()
+        s.to_step += s.beat_len()
+    }
+    let keep: Vec<Voice> = []
+    for k in 0..s.voices.len() {
+        let v = s.sing(s.voices[k], mut out)
+        if v.t < v.len { keep.push(v) }
+    }
+    s.voices = keep
+    // A short dark echo makes it sound like the inside of something.
+    let size = s.delay.len()
+    for i in 0..n {
+        let l = out[i * 2]
+        let r = out[i * 2 + 1]
+        let e = s.delay[s.head]
+        s.tilt += (e - s.tilt) * 0.28
+        s.delay[s.head] = (l + r) * 0.22 + s.tilt * 0.36
+        s.head = if s.head + 1 >= 9300 && size > 9300 { 0 } else { s.head + 1 }
+        out[i * 2] = squash(l + s.tilt * 0.55)
+        out[i * 2 + 1] = squash(r + e * 0.4)
+    }
+}
+
+/// Soft limiter.
+fn squash(x: f32) -> f32 { x / (1.0 + std.f32.abs(x) * 0.7) }
+
+/// Adds one voice to the buffer and returns it advanced.
+fn Synth.sing(mut s: Synth, voice: Voice, mut out: [f32]) -> Voice {
+    let v = voice
+    let dt = 1.0 / RATE
+    let vol = v.gain * (if v.music { s.music } else { s.sound })
+    let gl = vol * (1.0 - std.f32.max(v.pan, 0.0) * 0.8)
+    let gr = vol * (1.0 + std.f32.min(v.pan, 0.0) * 0.8)
+    let (fa, fb) = formant(v.vowel)
+    let ka = std.f32.TAU * fa * dt
+    let kb = std.f32.TAU * fb * dt
+    // Slow parameters are refreshed every 16 samples.
+    let freq: f32 = 0.0
+    let cut: f32 = 0.0
+    let env: f32 = 0.0
+    let slope: f32 = 0.0
+    for i in 0..out.len() / 2 {
+        if v.wait > 0.0 { v.wait -= dt; continue }
+        if v.t >= v.len { break }
+        if freq == 0.0 || i % 16 == 0 {
+            let k = v.t / v.len
+            freq = v.f0 * std.f32.pow(v.f1 / v.f0, k)
+            if v.vib > 0.0 { freq *= 1.0 + v.vib * std.f32.sin(v.t * 33.0) }
+            cut = if v.c0 > 0.0 { std.f32.min(std.f32.TAU * v.c0 * std.f32.pow(v.c1 / v.c0, k) * dt, 0.95) } else { 0.0 }
+            let fall = 1.0 - k
+            let goal = std.f32.min(v.t / v.attack, 1.0) * fall * fall
+            if v.wave == 4 { goal = std.f32.min(v.t / v.attack, 1.0) * std.f32.min(fall * 3.0, 1.0) }
+            if v.t == 0.0 { env = 0.0 } else if env == 0.0 { env = goal }
+            let ahead = std.f32.min((v.t + 16.0 * dt) / v.len, 1.0)
+            let rest = 1.0 - ahead
+            let next = std.f32.min((v.t + 16.0 * dt) / v.attack, 1.0) * (if v.wave == 4 { std.f32.min(rest * 3.0, 1.0) } else { rest * rest })
+            slope = (next - env) / 16.0
+        }
+        v.phase += freq * dt
+        if v.phase >= 1.0 { v.phase -= 1.0 }
+        let x: f32 = match v.wave {
+            0 => std.f32.sin(v.phase * std.f32.TAU)
+            1 => v.phase * 2.0 - 1.0
+            2 => if v.phase < 0.5 { 0.7 } else { -0.7 }
+            3 => s.rnd() * 2.0 - 1.0
+            // Glottal pulse for voices.
+            _ => if v.phase < 0.35 { 1.0 - v.phase * 4.0 } else { -0.2 }
+        }
+        if v.wave == 4 {
+            // Two resonators shape the vowel.
+            v.lp += ka * v.bp
+            v.bp += ka * (x - v.lp - v.bp * 0.16)
+            v.lp2 += kb * v.bp2
+            v.bp2 += kb * (x - v.lp2 - v.bp2 * 0.14)
+            x = v.bp * 0.24 + v.bp2 * 0.15 + v.lp * 0.12
+        } else if cut > 0.0 {
+            v.lp += cut * (x - v.lp)
+            v.lp2 += cut * (v.lp - v.lp2)
+            x = v.lp2 * 1.4
+        }
+        let y = x * env
+        env += slope
+        out[i * 2] += y * gl
+        out[i * 2 + 1] += y * gr
+        v.t += dt
+    }
+    v
+}

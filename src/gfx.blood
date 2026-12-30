@@ -1,0 +1,464 @@
+/// Software renderer: a 640x360 framebuffer of palette indices.
+/// The palette is 32 ramps of 8 shades (dark to light), so darkening a pixel is one subtraction.
+namespace gfx
+
+/// Logical size: all layout and input use these.
+pub const W: i32 = 640
+pub const H: i32 = 360
+/// Screen pixels per logical pixel, and the size of the frame that is shown.
+pub const K: i32 = 2
+pub const PW: i32 = 1280
+pub const PH: i32 = 720
+
+// Ramps. An index is ramp * 8 + shade.
+pub const R_BASE: i32 = 0
+pub const R_TEAM: i32 = 1
+pub const R_STEEL: i32 = 2
+pub const R_IRON: i32 = 3
+pub const R_BONE: i32 = 4
+pub const R_GOLD: i32 = 5
+pub const R_RUST: i32 = 6
+pub const R_BLOOD: i32 = 7
+pub const R_VEIN: i32 = 8
+pub const R_GROUND_A: i32 = 9
+pub const R_GROUND_B: i32 = 10
+pub const R_GROUND_C: i32 = 11
+pub const R_TEAL: i32 = 12
+pub const R_BLUE: i32 = 13
+pub const R_GREEN: i32 = 14
+pub const R_VIOLET: i32 = 15
+pub const R_FIRE: i32 = 16
+pub const R_WHITE: i32 = 17
+pub const R_SKIN: i32 = 18
+pub const R_LEATHER: i32 = 19
+pub const R_PALE: i32 = 20
+pub const R_MARK: i32 = 21
+pub const R_LIQUID: i32 = 22
+pub const R_PANEL: i32 = 23
+pub const R_PLAYER: i32 = 24
+pub const R_BODY: i32 = 28
+pub const R_TEXT: i32 = 29
+pub const R_ORANGE: i32 = 30
+// The bright planet. Several share a slot with an older name.
+pub const R_WOOD: i32 = 6
+pub const R_ROOF: i32 = 8
+pub const R_GRASS: i32 = 9
+pub const R_DRY: i32 = 10
+pub const R_EARTH: i32 = 11
+pub const R_WATER: i32 = 13
+pub const R_STONE: i32 = 20
+pub const R_SAND: i32 = 21
+pub const R_FOREST: i32 = 31
+
+/// Sprite index for a ground shadow; index 0 is transparent.
+pub const SHADOW: u8 = 1
+
+pub fn col(ramp: i32, shade: i32) -> u8 { (ramp * 8 + std.num.clamp(shade, 0, 7)).to_u8() }
+
+pub const BAYER: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// Ordered-dither threshold in 0..16.
+@inline
+pub fn bayer(x: i32, y: i32) -> i32 { BAYER[((y & 3) * 4 + (x & 3)).to_u64()] }
+
+@derive(Copy)
+pub struct Sprite {
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub ox: i32 = 0
+    pub oy: i32 = 0
+    pub off: i32 = 0
+}
+
+pub struct Fb {
+    /// The frame in true colour, one 0xAABBGGRR word per screen pixel.
+    pub px: Vec<u32>
+    pub base: Vec<u32>
+    pub pal: Vec<u32>
+    pub cx0: i32
+    pub cy0: i32
+    pub cx1: i32
+    pub cy1: i32
+}
+
+fn rgb(r: f32, g: f32, b: f32) -> u32 {
+    0xff000000 | byte(b) << 16 | byte(g) << 8 | byte(r)
+}
+
+fn byte(v: f32) -> u32 { std.f32.clamp(v, 0.0, 255.0).to_u32() }
+
+fn chan(c: u32, s: u32) -> f32 { ((c >> s) & 255).to_f32() }
+
+/// Blends two 0xRRGGBB colours.
+pub fn mix_hex(a: u32, b: u32, t: f32) -> u32 {
+    rgb(
+        std.f32.lerp(chan(a, 16), chan(b, 16), t),
+        std.f32.lerp(chan(a, 8), chan(b, 8), t),
+        std.f32.lerp(chan(a, 0), chan(b, 0), t),
+    )
+}
+
+pub fn Fb.new() -> Fb {
+    let fb = Fb {
+        px: Vec.filled<u32>((PW * PH).to_u64(), 0xff000000u32),
+        base: Vec.filled<u32>(256, 0xff000000u32),
+        pal: Vec.filled<u32>(256, 0xff000000u32),
+        cx0: 0, cy0: 0, cx1: PW, cy1: PH,
+    }
+    fb.ramp(R_BASE, 0x000000, 0x4a4a50, 0xc0c0c8)
+    fb.ramp(R_TEAM, 0x400040, 0xff00ff, 0xffc0ff)
+    fb.ramp(R_STEEL, 0x1c2430, 0x7c8a9c, 0xe6eef4)
+    fb.ramp(R_IRON, 0x0c0c12, 0x3c3e4a, 0x90929e)
+    fb.ramp(R_BONE, 0x40342a, 0xc4b08a, 0xfff4dc)
+    fb.ramp(R_GOLD, 0x3a2006, 0xc48c1c, 0xfff0a0)
+    fb.ramp(R_WOOD, 0x24140a, 0x86582c, 0xdcae70)
+    fb.ramp(R_BLOOD, 0x30060a, 0xc01c24, 0xff8a70)
+    fb.ramp(R_ROOF, 0x34100a, 0xb04c2c, 0xf2a070)
+    fb.ramp(R_GRASS, 0x14300c, 0x5a9a2c, 0xb4dc64)
+    fb.ramp(R_DRY, 0x2c3010, 0x94a03c, 0xdce088)
+    fb.ramp(R_EARTH, 0x2a1a0e, 0x80603a, 0xc8a878)
+    fb.ramp(R_TEAL, 0x06242a, 0x229a96, 0xa8fff0)
+    fb.ramp(R_WATER, 0x0a1c40, 0x2c74b4, 0xa4e0f0)
+    fb.ramp(R_GREEN, 0x0c2c0a, 0x44a030, 0xc8f480)
+    fb.ramp(R_VIOLET, 0x1c0c30, 0x7444b4, 0xe8c0ff)
+    fb.ramp(R_FIRE, 0x601c08, 0xf88418, 0xfff8c0)
+    fb.ramp(R_WHITE, 0x485060, 0xb4c0d0, 0xffffff)
+    fb.ramp(R_SKIN, 0x341a10, 0xb07a58, 0xf8d0a8)
+    fb.ramp(R_LEATHER, 0x140e0a, 0x54392a, 0xa8866a)
+    fb.ramp(R_STONE, 0x26262a, 0x8a8a88, 0xe4e2d8)
+    fb.ramp(R_SAND, 0x4a3a1c, 0xc8ac6c, 0xfff0b8)
+    fb.ramp(R_LIQUID, 0x5a2a04, 0xf0a010, 0xfff4a0)
+    fb.ramp(R_PANEL, 0x140e08, 0x4a3824, 0x9c8460)
+    fb.ramp(R_PLAYER, 0x06143c, 0x2060dc, 0xa8d4ff)
+    fb.ramp(R_PLAYER + 1, 0x3a0608, 0xd82820, 0xffa890)
+    fb.ramp(R_PLAYER + 2, 0x3a2000, 0xe8a400, 0xffe880)
+    fb.ramp(R_PLAYER + 3, 0x240a38, 0xa848d8, 0xf4c4ff)
+    fb.ramp(R_BODY, 0x2c2014, 0xa08a64, 0xecdcb8)
+    fb.ramp(R_TEXT, 0x2a2018, 0xc8b898, 0xfffaec)
+    fb.ramp(R_ORANGE, 0x3a1204, 0xe86c18, 0xffd090)
+    fb.ramp(R_FOREST, 0x081c0e, 0x2a6a2c, 0x7cb854)
+    fb.pal = fb.base.clone()
+    fb
+}
+
+pub fn Fb.ramp(mut fb: Fb, r: i32, dark: u32, mid: u32, light: u32) {
+    for s in 0i32..8 {
+        let t = s.to_f32() / 7.0
+        let c = if t < 0.55 { mix_hex(dark, mid, t / 0.55) } else { mix_hex(mid, light, (t - 0.55) / 0.45) }
+        fb.base[(r * 8 + s).to_u64()] = c
+    }
+}
+
+/// Sets the clip rectangle, in logical pixels.
+pub fn Fb.clip(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32) {
+    fb.cx0 = std.num.max(x0, 0) * K
+    fb.cy0 = std.num.max(y0, 0) * K
+    fb.cx1 = std.num.min(x1, W) * K
+    fb.cy1 = std.num.min(y1, H) * K
+}
+
+pub fn Fb.unclip(mut fb: Fb) { fb.clip(0, 0, W, H) }
+
+/// Fills physical pixels with a palette colour, clipped.
+@inline
+fn Fb.fill(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+    let word = fb.pal[c.to_u64()]
+    let a = std.num.max(x0, fb.cx0)
+    let b = std.num.min(x1, fb.cx1)
+    for yy in std.num.max(y0, fb.cy0)..std.num.min(y1, fb.cy1) {
+        let row = yy * PW
+        for xx in a..b { fb.px[(row + xx).to_u64()] = word }
+    }
+}
+
+/// One logical pixel in any colour.
+pub fn Fb.put(mut fb: Fb, x: i32, y: i32, word: u32) {
+    let a = std.num.max(x * K, fb.cx0)
+    let b = std.num.min(x * K + K, fb.cx1)
+    for yy in std.num.max(y * K, fb.cy0)..std.num.min(y * K + K, fb.cy1) { for xx in a..b { fb.px[(yy * PW + xx).to_u64()] = word } }
+}
+
+/// Scales the three colour channels of a word by `m` / 256.
+@inline
+pub fn scale(c: u32, m: u32) -> u32 { 0xff000000 | (((c & 0xff00ff) * m) >> 8) & 0xff00ff | (((c & 0x00ff00) * m) >> 8) & 0x00ff00 }
+
+/// Blends `c` over `d` with opacity `a` / 256.
+@inline
+pub fn over(d: u32, c: u32, a: u32) -> u32 {
+    let n = 256 - a
+    0xff000000 | (((c & 0xff00ff) * a + (d & 0xff00ff) * n) >> 8) & 0xff00ff | (((c & 0x00ff00) * a + (d & 0x00ff00) * n) >> 8) & 0x00ff00
+}
+
+/// Packs a colour from channels in 0..255.
+pub fn pack(r: f32, g: f32, b: f32) -> u32 { rgb(r, g, b) }
+
+/// One logical pixel: a K x K block on the screen.
+@inline
+pub fn Fb.dot(mut fb: Fb, x: i32, y: i32, c: u8) { fb.fill(x * K, y * K, x * K + K, y * K + K, c) }
+
+pub fn Fb.rect(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, c: u8) { fb.fill(x * K, y * K, (x + w) * K, (y + h) * K, c) }
+
+pub fn Fb.frame(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, c: u8) {
+    fb.rect(x, y, w, 1, c)
+    fb.rect(x, y + h - 1, w, 1, c)
+    fb.rect(x, y, 1, h, c)
+    fb.rect(x + w - 1, y, 1, h, c)
+}
+
+/// Vertical gradient within one ramp, dithered.
+pub fn Fb.grad(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, ramp: i32, top: f32, bottom: f32) {
+    for j in 0i32..h {
+        let s = std.f32.lerp(top, bottom, j.to_f32() / h.to_f32())
+        for i in 0i32..w {
+            fb.dot(x + i, y + j, col(ramp, (s + bayer(x + i, y + j).to_f32() / 16.0).to_i32()))
+        }
+    }
+}
+
+/// Darkens every pixel of a rectangle; `n` is how strongly, in steps.
+pub fn Fb.dim(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, n: i32) {
+    let m: u32 = std.num.max(256 - n * 50, 40).to_u32()
+    for yy in std.num.max(y * K, fb.cy0)..std.num.min((y + h) * K, fb.cy1) {
+        for xx in std.num.max(x * K, fb.cx0)..std.num.min((x + w) * K, fb.cx1) {
+            let i = (yy * PW + xx).to_u64()
+            fb.px[i] = scale(fb.px[i], m)
+        }
+    }
+}
+
+pub fn Fb.line(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+    let dx = std.num.max(x1 - x0, x0 - x1)
+    let dy = std.num.max(y1 - y0, y0 - y1)
+    let n = std.num.max(dx, dy)
+    if n > 2000 { return }
+    if n == 0 { fb.dot(x0, y0, c); return }
+    for i in 0..=n { fb.dot(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, c) }
+}
+
+/// Ellipse outline, for selection rings. Drawn fine, at screen resolution.
+pub fn Fb.ring(mut fb: Fb, cx: i32, cy: i32, rx: i32, ry: i32, c: u8) {
+    let n = std.num.max(24, rx * 10)
+    for i in 0i32..n {
+        let a = i.to_f32() * std.f32.TAU / n.to_f32()
+        let x = cx * K + std.f32.round(std.f32.cos(a) * (rx * K).to_f32()).to_i32()
+        let y = cy * K + std.f32.round(std.f32.sin(a) * (ry * K).to_f32()).to_i32()
+        fb.fill(x, y, x + K, y + 1, c)
+    }
+}
+
+/// Filled disc whose pixels appear with density `fill` (0..16).
+pub fn Fb.disc(mut fb: Fb, cx: i32, cy: i32, r: i32, c: u8, fill: i32) {
+    let q = r * K
+    for y in -q..=q {
+        for x in -q..=q {
+            let px = cx * K + x
+            let py = cy * K + y
+            if x * x + y * y <= q * q + q / 2 && bayer(px, py) < fill { fb.fill(px, py, px + 1, py + 1, c) }
+        }
+    }
+}
+
+/// A sprite pixel in its final colour. Team pixels (odd alpha) hold a brightness and take the colour of `team`.
+@inline
+fn Fb.tint(fb: Fb, p: u32, team: i32, light: i32) -> u32 {
+    let c = p
+    if (p >> 24) & 1 == 1 {
+        // Brightness 128 is the team colour itself; above that it turns toward white.
+        let l = p & 255
+        let t = fb.base[(team * 8 + 5).to_u64()]
+        c = if l <= 128 { scale(t, l * 2) } else { over(t, 0xffffffff, (l - 128) * 2) }
+    }
+    if light > 0 { over(c, 0xffffffff, (light * 56).to_u32()) } else if light < 0 { scale(c, std.num.max(256 + light * 56, 60).to_u32()) } else { c }
+}
+
+/// Draws a sprite at a logical position, pixel for pixel at screen resolution, with soft edges.
+/// `team` is the ramp that colours team parts; `light` brightens or darkens; `fill` below 16 makes it translucent.
+pub fn Fb.blit(mut fb: Fb, atlas: [u32], s: Sprite, x: i32, y: i32, team: i32, light: i32, fill: i32) {
+    let bx = x * K - s.ox
+    let by = y * K - s.oy
+    let i0 = std.num.max(0, fb.cx0 - bx)
+    let i1 = std.num.min(s.w, fb.cx1 - bx)
+    let fade: u32 = std.num.clamp(fill, 0, 16).to_u32()
+    let plain = light == 0 && fade == 16
+    for j in std.num.max(0, fb.cy0 - by)..std.num.min(s.h, fb.cy1 - by) {
+        let from = s.off + j * s.w
+        let to = (by + j) * PW + bx
+        for i in i0..i1 {
+            let p = atlas[(from + i).to_u64()]
+            let a = p >> 24
+            if a == 0 { continue }
+            let d = (to + i).to_u64()
+            // A cast shadow only darkens.
+            if p & 0x00ffffff == 0 { fb.px[d] = scale(fb.px[d], 256 - a * fade / 16); continue }
+            // Most pixels are plain and opaque.
+            if a == 254 && plain { fb.px[d] = p | 0xff000000; continue }
+            let c = fb.tint(p, team, light)
+            if a >= 254 && fade == 16 { fb.px[d] = c | 0xff000000; continue }
+            fb.px[d] = over(fb.px[d], c, (a + 1) * fade / 16)
+        }
+    }
+}
+
+/// Draws a sprite scaled into a logical w x h box, for icons.
+pub fn Fb.blit_fit(mut fb: Fb, atlas: [u32], s: Sprite, x: i32, y: i32, w: i32, h: i32, team: i32, light: i32) {
+    let bw = w * K
+    let bh = h * K
+    // Small sprites grow to fill the box, up to four times their size.
+    let k = std.f32.max(std.f32.max(s.w.to_f32() / bw.to_f32(), s.h.to_f32() / bh.to_f32()), 0.25)
+    let dw = (s.w.to_f32() / k).to_i32()
+    let dh = (s.h.to_f32() / k).to_i32()
+    let ox = x * K + (bw - dw) / 2
+    let oy = y * K + (bh - dh) / 2
+    for j in 0i32..dh {
+        let py = oy + j
+        if py < fb.cy0 || py >= fb.cy1 { continue }
+        for i in 0i32..dw {
+            let px = ox + i
+            if px < fb.cx0 || px >= fb.cx1 { continue }
+            let sx = std.num.min((i.to_f32() * k).to_i32(), s.w - 1)
+            let sy = std.num.min((j.to_f32() * k).to_i32(), s.h - 1)
+            let p = atlas[(s.off + sy * s.w + sx).to_u64()]
+            // Shadows are left out of icons.
+            if p >> 24 < 200 { continue }
+            fb.px[(py * PW + px).to_u64()] = fb.tint(p, team, light) | 0xff000000
+        }
+    }
+}
+
+/// Writes the visible frame as RGBA words.
+pub fn Fb.present(fb: Fb, mut out: [u32]) {
+    let _ = std.slice.copy_from<u32>(mut out, fb.px)
+}
+
+/// Kept for callers; the world is true colour now and nothing in the palette moves.
+pub fn Fb.animate(mut fb: Fb, t: f32) {}
+
+@inline
+pub fn darker(p: u8, n: i32) -> u8 {
+    let s = (p & 7).to_i32() - n
+    if s <= 0 { return if n >= 7 { 0 } else { p & 248 } }
+    (p & 248) + s.to_u8()
+}
+
+@inline
+pub fn lighter(p: u8, n: i32) -> u8 { (p & 248) + std.num.min((p & 7).to_i32() + n, 7).to_u8() }
+
+// ── Text ───────────────────────────────────────────────────────────────────────────────────────
+
+/// 5x8 glyphs, one byte per column, lowest bit on top: ASCII 32..126, then äöüÄÖÜß·
+const FONT: [u8; 515] = [
+    0,0,0,0,0, 0,0,0x5F,0,0, 0,7,0,7,0, 0x14,0x7F,0x14,0x7F,0x14, 0x24,0x2A,0x7F,0x2A,0x12, 0x23,0x13,0x08,0x64,0x62,
+    0x36,0x49,0x56,0x20,0x50, 0,0,7,0,0, 0,0x1C,0x22,0x41,0, 0,0x41,0x22,0x1C,0, 0x2A,0x1C,0x7F,0x1C,0x2A, 8,8,0x3E,8,8,
+    0,0xA0,0x60,0,0, 8,8,8,8,0, 0,0x60,0x60,0,0, 0x20,0x10,8,4,2, 0x3E,0x51,0x49,0x45,0x3E, 0,0x42,0x7F,0x40,0,
+    0x62,0x51,0x49,0x49,0x46, 0x22,0x41,0x49,0x49,0x36, 0x18,0x14,0x12,0x7F,0x10, 0x27,0x45,0x45,0x45,0x39, 0x3C,0x4A,0x49,0x49,0x30,
+    0x01,0x71,0x09,0x05,0x03, 0x36,0x49,0x49,0x49,0x36, 0x06,0x49,0x49,0x29,0x1E, 0,0x36,0x36,0,0, 0,0xB6,0x76,0,0,
+    8,0x14,0x22,0x41,0, 0x14,0x14,0x14,0x14,0x14, 0,0x41,0x22,0x14,8, 2,1,0x51,9,6, 0x32,0x49,0x79,0x41,0x3E,
+    0x7E,0x11,0x11,0x11,0x7E, 0x7F,0x49,0x49,0x49,0x36, 0x3E,0x41,0x41,0x41,0x22, 0x7F,0x41,0x41,0x22,0x1C, 0x7F,0x49,0x49,0x49,0x41,
+    0x7F,9,9,9,1, 0x3E,0x41,0x49,0x49,0x7A, 0x7F,8,8,8,0x7F, 0,0x41,0x7F,0x41,0, 0x20,0x40,0x41,0x3F,1, 0x7F,8,0x14,0x22,0x41,
+    0x7F,0x40,0x40,0x40,0x40, 0x7F,2,0x0C,2,0x7F, 0x7F,4,8,0x10,0x7F, 0x3E,0x41,0x41,0x41,0x3E, 0x7F,9,9,9,6,
+    0x3E,0x41,0x51,0x21,0x5E, 0x7F,9,0x19,0x29,0x46, 0x46,0x49,0x49,0x49,0x31, 1,1,0x7F,1,1, 0x3F,0x40,0x40,0x40,0x3F,
+    0x1F,0x20,0x40,0x20,0x1F, 0x3F,0x40,0x38,0x40,0x3F, 0x63,0x14,8,0x14,0x63, 7,8,0x70,8,7, 0x61,0x51,0x49,0x45,0x43,
+    0,0x7F,0x41,0x41,0, 2,4,8,0x10,0x20, 0,0x41,0x41,0x7F,0, 4,2,1,2,4, 0x40,0x40,0x40,0x40,0x40, 0,1,2,4,0,
+    0x20,0x54,0x54,0x54,0x78, 0x7F,0x48,0x44,0x44,0x38, 0x38,0x44,0x44,0x44,0x20, 0x38,0x44,0x44,0x48,0x7F, 0x38,0x54,0x54,0x54,0x18,
+    8,0x7E,9,1,2, 0x18,0xA4,0xA4,0xA4,0x7C, 0x7F,8,4,4,0x78, 0,0x44,0x7D,0x40,0, 0x40,0x80,0x84,0x7D,0, 0x7F,0x10,0x28,0x44,0,
+    0,0x41,0x7F,0x40,0, 0x7C,4,0x18,4,0x78, 0x7C,8,4,4,0x78, 0x38,0x44,0x44,0x44,0x38, 0xFC,0x24,0x24,0x24,0x18,
+    0x18,0x24,0x24,0x24,0xFC, 0x7C,8,4,4,8, 0x48,0x54,0x54,0x54,0x20, 4,0x3F,0x44,0x40,0x20, 0x3C,0x40,0x40,0x20,0x7C,
+    0x1C,0x20,0x40,0x20,0x1C, 0x3C,0x40,0x30,0x40,0x3C, 0x44,0x28,0x10,0x28,0x44, 0x1C,0xA0,0xA0,0xA0,0x7C, 0x44,0x64,0x54,0x4C,0x44,
+    0,8,0x36,0x41,0, 0,0,0x7F,0,0, 0,0x41,0x36,8,0, 0x10,8,8,0x10,8,
+    0x20,0x55,0x54,0x55,0x78, 0x38,0x45,0x44,0x45,0x38, 0x3C,0x41,0x40,0x21,0x7C, 0x79,0x14,0x12,0x14,0x79, 0x3D,0x42,0x42,0x42,0x3D,
+    0x3D,0x40,0x40,0x40,0x3D, 0x7E,1,0x49,0x56,0x20, 0,0,0x18,0,0,
+]
+
+/// Reads one glyph number and its byte length at `i`.
+fn glyph(b: [u8], i: u64) -> (u64, u64) {
+    let c = b[i]
+    if c < 0x80 { return (if c < 32 { 0 } else { std.num.min(c.to_u64() - 32, 94) }, 1) }
+    if c == 0xC3 && i + 1 < b.len() {
+        let g: u64 = match b[i + 1] { 0xA4 => 95, 0xB6 => 96, 0xBC => 97, 0x84 => 98, 0x96 => 99, 0x9C => 100, 0x9F => 101, _ => 31 }
+        return (g, 2)
+    }
+    if c == 0xC2 { return (102, 2) }
+    // En dash and typographic quotes.
+    if c == 0xE2 && i + 2 < b.len() { return (if b[i + 2] < 0x98 { 13 } else { 2 }, 3) }
+    (31, 1)
+}
+
+/// First and one-past-last inked column.
+fn extent(g: u64) -> (u64, u64) {
+    let a: u64 = 0
+    let z: u64 = 5
+    while a < 5 && FONT[g * 5 + a] == 0 { a += 1 }
+    if a == 5 { return (0, 2) }
+    while z > a && FONT[g * 5 + z - 1] == 0 { z -= 1 }
+    (a, z)
+}
+
+pub fn text_width(s: str) -> i32 {
+    let b: [u8] = s
+    let i: u64 = 0
+    let w: i32 = 0
+    while i < b.len() {
+        let (g, n) = glyph(b, i)
+        let (a, z) = extent(g)
+        w += (z - a).to_i32() + 1
+        i += n
+    }
+    w
+}
+
+/// Draws text at integer scale `k`; returns the x after the last glyph.
+pub fn Fb.text_scaled(mut fb: Fb, s: str, x: i32, y: i32, c: u8, k: i32) -> i32 {
+    let b: [u8] = s
+    let i: u64 = 0
+    let px = x
+    while i < b.len() {
+        let (g, n) = glyph(b, i)
+        let (a, z) = extent(g)
+        for cx in a..z {
+            let bits = FONT[g * 5 + cx]
+            for r in 0i32..8 {
+                if (bits >> r.to_u8()) & 1 == 1 {
+                    if k == 1 { fb.dot(px, y + r, c) } else { fb.rect(px, y + r * k, k, k, c) }
+                }
+            }
+            px += k
+        }
+        px += k
+        i += n
+    }
+    px
+}
+
+/// Text with a drop shadow.
+pub fn Fb.text(mut fb: Fb, s: str, x: i32, y: i32, c: u8) -> i32 {
+    let _ = fb.text_scaled(s, x + 1, y + 1, 0, 1)
+    fb.text_scaled(s, x, y, c, 1)
+}
+
+pub fn Fb.text_mid(mut fb: Fb, s: str, x: i32, y: i32, c: u8) { let _ = fb.text(s, x - text_width(s) / 2, y, c) }
+
+pub fn Fb.text_right(mut fb: Fb, s: str, x: i32, y: i32, c: u8) { let _ = fb.text(s, x - text_width(s), y, c) }
+
+/// Word-wrapped text; returns the y below the last line.
+pub fn Fb.text_wrap(mut fb: Fb, s: str, x: i32, y: i32, w: i32, c: u8) -> i32 {
+    let cy = y
+    let cx = x
+    for word in s.split(" ") {
+        let n = text_width(word)
+        if cx > x && cx + n > x + w { cx = x; cy += 10 }
+        cx = fb.text(word, cx, cy, c) + 2
+    }
+    cy + 10
+}
+
+/// How many lines `text_wrap` needs.
+pub fn wrap_lines(s: str, w: i32) -> i32 {
+    let lines: i32 = 1
+    let cx: i32 = 0
+    for word in s.split(" ") {
+        let n = text_width(word)
+        if cx > 0 && cx + n > w { cx = 0; lines += 1 }
+        cx += n + 2
+    }
+    lines
+}

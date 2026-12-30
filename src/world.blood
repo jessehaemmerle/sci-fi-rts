@@ -1,0 +1,518 @@
+/// The simulation: a deterministic world advanced 30 times a second. It knows nothing about pixels or input.
+namespace sim
+
+/// Map edge length in tiles.
+pub const N: i32 = 80
+/// Owner number of wildlife and relics.
+pub const WILD: i32 = 4
+pub const MAX_ENTS: u64 = 1000
+
+// Orders.
+pub const O_IDLE: i32 = 0
+pub const O_MOVE: i32 = 1
+pub const O_AMOVE: i32 = 2
+pub const O_ATTACK: i32 = 3
+pub const O_GATHER: i32 = 4
+pub const O_RETURN: i32 = 5
+pub const O_BUILD: i32 = 6
+pub const O_HOLD: i32 = 7
+pub const O_PATROL: i32 = 8
+pub const O_FARM: i32 = 9
+pub const O_FETCH: i32 = 10
+pub const O_STOW: i32 = 11
+
+// What stands on a tile.
+pub const T_FREE: u8 = 0
+pub const T_WATER: u8 = 1
+pub const T_TREE: u8 = 2
+pub const T_BUSH: u8 = 3
+pub const T_ROCK: u8 = 4
+pub const T_CRYSTAL: u8 = 5
+pub const T_MEAT: u8 = 6
+pub const T_BUILDING: u8 = 7
+/// Fields can be walked on but not built on.
+pub const T_FARM: u8 = 8
+/// Gates let their owner through; `amount` holds the owner.
+pub const T_GATE: u8 = 9
+
+// Answers to a command. 1..4 name the missing resource plus one.
+pub const OK: i32 = 0
+pub const NO_FOOD: i32 = 1
+pub const NO_WOOD: i32 = 2
+pub const NO_ORE: i32 = 3
+pub const NO_ICHOR: i32 = 4
+pub const NO_ROOM: i32 = 5
+pub const NO_TECH: i32 = 6
+pub const BAD_PLACE: i32 = 7
+pub const QUEUE_FULL: i32 = 8
+pub const NOT_READY: i32 = 9
+pub const NO_AGE: i32 = 10
+pub const NEED_TWO: i32 = 11
+
+/// Technologies sit in production queues as `TECH + number`.
+pub const TECH: i32 = 100
+
+/// Things worth seeing or hearing. The view drains them every frame.
+@derive(Copy, Eq)
+pub enum What {
+    Shot, Hit, Death, Collapse, Blast, Built, Trained, Researched, Placed, Mined, UnderAttack, WorkerHit
+    Aged, RelicHome, Defeated, Depleted
+}
+
+@derive(Copy)
+pub struct Ev { pub what: What, pub x: f32, pub y: f32, pub x2: f32 = 0.0, pub y2: f32 = 0.0, pub a: i32 = 0, pub owner: i32 = -1 }
+
+@derive(Copy)
+pub struct Ent {
+    pub uid: u32 = 0
+    pub live: bool = false
+    pub kind: i32 = 0
+    pub owner: i32 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// Position one tick ago, for smooth drawing.
+    pub px: f32 = 0.0
+    pub py: f32 = 0.0
+    pub face: f32 = 0.7854
+    pub hp: i32 = 1
+    pub order: i32 = 0
+    /// Order destination; patrol swaps it with `hx, hy`.
+    pub tx: f32 = 0.0
+    pub ty: f32 = 0.0
+    pub hx: f32 = 0.0
+    pub hy: f32 = 0.0
+    /// Explicit target of an attack, build, farm or relic order.
+    pub target: u32 = 0
+    /// Whom the unit fights right now.
+    pub aim: u32 = 0
+    pub cd: i32 = 0
+    /// What a worker carries, or the relics an archive holds.
+    pub cargo: i32 = 0
+    /// Which resource the cargo is.
+    pub carry: i32 = 0
+    /// A worker carrying a relic.
+    pub relic: bool = false
+    /// Work progress for workers, production progress for buildings.
+    pub work: i32 = 0
+    pub stuck: i32 = 0
+    pub repath: i32 = 0
+    /// Ticks left in which a unit that found no way through tears down walls.
+    pub blocked: i32 = 0
+    /// Construction progress in ticks.
+    pub built: i32 = 0
+    pub done: bool = true
+    /// Distance walked, for the leg animation.
+    pub walk: f32 = 0.0
+    /// Distance to the destination one tick ago.
+    pub left: f32 = 0.0
+    pub moving: bool = false
+    pub flash: i32 = 0
+    /// Part of a computer player's current attack wave.
+    pub raid: bool = false
+}
+
+/// A projectile in flight; damage lands when `t` reaches `dur`.
+@derive(Copy)
+pub struct Shot {
+    pub x0: f32, pub y0: f32, pub z0: f32
+    pub x1: f32, pub y1: f32
+    pub t: i32, pub dur: i32
+    pub dmg: i32, pub bonus_vs: i32, pub bonus: i32
+    pub splash: f32
+    pub owner: i32
+    pub from_ref: u32
+    /// Homing target, 0 for a point on the ground.
+    pub target: u32
+    pub look: i32
+}
+
+pub struct Player {
+    pub civ: i32
+    pub human: bool
+    pub level: i32
+    pub alive: bool = true
+    /// Food, wood, ore, Ichor.
+    pub res: [i32; 4] = [200, 200, 100, 100]
+    pub age: i32 = 0
+    pub techs: Vec<bool>
+    pub used: i32 = 0
+    pub cap: i32 = 0
+    pub weapon: i32 = 0
+    pub armor: i32 = 0
+    pub relics: i32 = 0
+    pub mined: i32 = 0
+    pub trained: i32 = 0
+    pub kills: i32 = 0
+    pub losses: i32 = 0
+    pub home_x: f32 = 0.0
+    pub home_y: f32 = 0.0
+    /// Where and when something of ours was last hit.
+    pub alarm: i32 = -9999
+    pub alarm_x: f32 = 0.0
+    pub alarm_y: f32 = 0.0
+    // Computer player memory.
+    pub wave: i32 = 0
+    pub rested: i32 = 0
+    pub attacking: bool = false
+    pub launched: i32 = 0
+    /// When the current wave set out or was last reinforced.
+    pub wave_at: i32 = 0
+    pub foe: i32 = -1
+}
+
+pub struct World {
+    pub seed: u32
+    pub rng: u32
+    pub tick: i32 = 0
+    pub map: i32
+    pub ents: Vec<Ent>
+    pub paths: Vec<Vec<i32>>
+    pub queues: Vec<Vec<i32>>
+    pub next_uid: u32 = 1
+    pub players: Vec<Player>
+    pub tiles: Vec<u8>
+    /// What is left of the resource on a tile.
+    pub amount: Vec<i32>
+    /// The human's sight: 0 unknown, 1 seen before, 2 in view.
+    pub vis: Vec<u8>
+    pub shots: Vec<Shot>
+    pub events: Vec<Ev>
+    /// Number of the winner once decided, else -1.
+    pub winner: i32 = -1
+    // Path search scratch space.
+    pub cost: Vec<i32>
+    pub came: Vec<i32>
+    pub mark: Vec<i32>
+    pub search: i32 = 0
+    pub heap: Vec<u64>
+    pub searches_left: i32 = 0
+    /// Whose gates the current path search may use.
+    pub walker: i32 = -1
+}
+
+@inline
+pub fn at(x: i32, y: i32) -> u64 { (y * N + x).to_u64() }
+
+@inline
+pub fn inside(x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < N && y < N }
+
+@inline
+pub fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = ax - bx
+    let dy = ay - by
+    std.f32.sqrt(dx * dx + dy * dy)
+}
+
+/// Random number in 0..n.
+@overflow(wrap)
+pub fn World.roll(mut w: World, n: i32) -> i32 {
+    w.rng ^= w.rng << 13
+    w.rng ^= w.rng >> 17
+    w.rng ^= w.rng << 5
+    if n <= 0 { 0 } else { (w.rng >> 4).to_i32() % n }
+}
+
+/// Random fraction in 0..1.
+pub fn World.frac(mut w: World) -> f32 { w.roll(10000).to_f32() / 10000.0 }
+
+pub fn World.emit(mut w: World, ev: Ev) { if w.events.len() < 600 { w.events.push(ev) } }
+
+// ── Entity handles ─────────────────────────────────────────────────────────────────────────────
+// A reference is uid * 1024 + slot, so a reused slot never answers to an old reference.
+
+pub fn World.ref_of(w: World, i: u64) -> u32 { w.ents[i].uid * 1024 + i.to_u32() }
+
+/// The slot of a live entity.
+pub fn World.find(w: World, r: u32) -> Option<u64> {
+    if r == 0 { return .None }
+    let i = (r % 1024).to_u64()
+    if i < w.ents.len() && w.ents[i].live && w.ents[i].uid == r / 1024 { .Some(i) } else { .None }
+}
+
+/// Hit points of a kind for an owner, with the bonuses of its people and its technologies.
+pub fn World.max_hp(w: World, owner: i32, kind: i32) -> i32 {
+    let d = rules.def(kind)
+    if owner >= WILD || !rules.is_unit(kind) { return d.hp }
+    let q = w.players[owner.to_u64()]
+    if kind == rules.U_WORKER { return d.hp + (if q.techs[rules.T_VEST.to_u64()] { 15 } else { 0 }) }
+    if q.civ == rules.SYNODE && d.class == rules.INFANTRY { d.hp * 125 / 100 } else { d.hp }
+}
+
+pub fn World.spawn(mut w: World, kind: i32, owner: i32, x: f32, y: f32) -> u32 {
+    let slot: u64 = w.ents.len()
+    for i in 0..w.ents.len() { if !w.ents[i].live { slot = i; break } }
+    if slot == w.ents.len() {
+        if slot >= MAX_ENTS { return 0 }
+        w.ents.push(Ent {})
+        w.paths.push([])
+        w.queues.push([])
+    }
+    let uid = w.next_uid
+    w.next_uid += 1
+    w.paths[slot].clear()
+    w.queues[slot].clear()
+    w.ents[slot] = Ent { uid, live: true, kind, owner, x, y, px: x, py: y, hp: w.max_hp(owner, kind), tx: x, ty: y, hx: x, hy: y, repath: slot.to_i32() % 8 }
+    w.ref_of(slot)
+}
+
+/// Adds a building whose top-left tile is (tx, ty).
+pub fn World.erect(mut w: World, kind: i32, owner: i32, tx: i32, ty: i32, done: bool) -> u32 {
+    let d = rules.def(kind)
+    let half = d.size.to_f32() * 0.5
+    let r = w.spawn(kind, owner, tx.to_f32() + half, ty.to_f32() + half)
+    let .Some(i) = w.find(r) else { return 0 }
+    w.ents[i].done = done
+    if !done { w.ents[i].hp = std.num.max(d.hp / 10, 1) }
+    // A foundation blocks nobody until the first stone is laid; fields never block.
+    if done || rules.building_role(kind) == rules.B_FARM { w.stamp(i) }
+    // New units gather just below the building.
+    w.ents[i].tx = tx.to_f32() + half
+    w.ents[i].ty = (ty + d.size).to_f32() + 1.2
+    r
+}
+
+/// Marks the tiles under a building according to its kind and state.
+pub fn World.stamp(mut w: World, i: u64) {
+    let e = w.ents[i]
+    let role = rules.building_role(e.kind)
+    let t: u8 = if role == rules.B_FARM { T_FARM } else if role == rules.B_GATE && e.done { T_GATE } else { T_BUILDING }
+    let r = e.rect()
+    for y in r.1..r.3 { for x in r.0..r.2 { w.tiles[at(x, y)] = t; w.amount[at(x, y)] = e.owner } }
+}
+
+/// Tile rectangle a building covers, as (x0, y0, x1, y1) with exclusive ends; a unit covers its own tile.
+pub fn Ent.rect(e: Ent) -> (i32, i32, i32, i32) {
+    let s = rules.def(e.kind).size
+    if s == 0 {
+        let x = e.x.to_i32()
+        let y = e.y.to_i32()
+        return (x, y, x + 1, y + 1)
+    }
+    let half = s.to_f32() * 0.5
+    let x = std.f32.round(e.x - half).to_i32()
+    let y = std.f32.round(e.y - half).to_i32()
+    (x, y, x + s, y + s)
+}
+
+/// Distance from a point to the edge of an entity.
+pub fn Ent.gap(e: Ent, x: f32, y: f32) -> f32 {
+    let d = rules.def(e.kind)
+    if d.size == 0 { return std.f32.max(dist(e.x, e.y, x, y) - d.radius, 0.0) }
+    let half = d.size.to_f32() * 0.5
+    let dx = std.f32.max(std.f32.abs(x - e.x) - half, 0.0)
+    let dy = std.f32.max(std.f32.abs(y - e.y) - half, 0.0)
+    std.f32.sqrt(dx * dx + dy * dy)
+}
+
+/// Counts live entities of `owner` and `kind`; `ready` skips construction sites.
+pub fn World.count(w: World, owner: i32, kind: i32, ready: bool) -> i32 {
+    let n: i32 = 0
+    for e in w.ents { if e.live && e.owner == owner && e.kind == kind && (e.done || !ready) { n += 1 } }
+    n
+}
+
+/// Whether `owner` has a finished building of this role; role -1 always passes.
+pub fn World.has(w: World, owner: i32, role: i32) -> bool { role < 0 || w.count(owner, rules.building(role), true) > 0 }
+
+// ── Map ────────────────────────────────────────────────────────────────────────
+
+/// Turns a rectangle of `s` tiles by `k` quarter turns around the map centre.
+fn turn(x: i32, y: i32, s: i32, k: i32) -> (i32, i32) {
+    match k { 0 => (x, y), 1 => (N - y - s, x), 2 => (N - x - s, N - y - s), _ => (y, N - x - s) }
+}
+
+@overflow(wrap)
+pub fn hash2(x: i32, y: i32, seed: u32) -> f32 {
+    let h: u32 = x.to_u32() * 374761393 + y.to_u32() * 668265263 + seed * 2246822519
+    h = (h ^ (h >> 13)) * 1274126177
+    h = h ^ (h >> 16)
+    (h & 0xffff).to_f32() / 65535.0
+}
+
+/// Smooth value noise in 0..1.
+pub fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    let fx = std.f32.floor(x)
+    let fy = std.f32.floor(y)
+    let ix = fx.to_i32()
+    let iy = fy.to_i32()
+    let u = x - fx
+    let v = y - fy
+    let su = u * u * (3.0 - 2.0 * u)
+    let sv = v * v * (3.0 - 2.0 * v)
+    std.f32.lerp(
+        std.f32.lerp(hash2(ix, iy, seed), hash2(ix + 1, iy, seed), su),
+        std.f32.lerp(hash2(ix, iy + 1, seed), hash2(ix + 1, iy + 1, seed), su),
+        sv,
+    )
+}
+
+/// Where rivers can be crossed.
+fn ford(a: f32) -> bool { a > 13.0 && a < 20.0 }
+
+/// Terrain of one tile in the first quadrant; the other three are turned copies.
+fn terrain(map: i32, x: i32, y: i32, seed: u32) -> u8 {
+    let fx = x.to_f32() + 0.5
+    let fy = y.to_f32() + 0.5
+    let c = dist(fx, fy, 40.0, 40.0)
+    if x < 1 || y < 1 { return T_TREE }
+    // The starter wood behind every base.
+    if dist(fx, fy, 4.5, 4.5) < 3.4 { return T_TREE }
+    // Bases, far deposits, the relic glade and the middle stay open.
+    if dist(fx, fy, 12.0, 12.0) < 10.4 || dist(fx, fy, 30.5, 8.5) < 3.6 || dist(fx, fy, 8.5, 30.5) < 3.6 || dist(fx, fy, 29.5, 30.5) < 3.2 || c < 6.0 { return T_FREE }
+    if map == 1 && c > 8.5 {
+        let sway = noise(fx * 0.25 + fy * 0.25, 3.0, seed) * 1.6
+        if fx > 37.4 + sway && !ford(fy) { return T_WATER }
+        if fy > 37.4 + sway && !ford(fx) { return T_WATER }
+    }
+    if map == 0 && noise(fx * 0.13, fy * 0.13, seed + 21) > 0.79 { return T_WATER }
+    if map == 2 && (std.f32.abs(fx - fy) < 2.3 || fx > 36.5 || fy > 36.5 || c < 8.0) { return T_FREE }
+    let limit: f32 = match map { 0 => 0.61, 1 => 0.63, _ => 0.42 }
+    if noise(fx * 0.17, fy * 0.17, seed + 7) * 0.7 + noise(fx * 0.55, fy * 0.55, seed + 9) * 0.3 > limit { T_TREE } else { T_FREE }
+}
+
+/// Puts a resource on a tile, clearing a tree if need be.
+fn World.put(mut w: World, x: i32, y: i32, tile: u8, amount: i32) {
+    if !inside(x, y) { return }
+    let t = w.tiles[at(x, y)]
+    if t == T_FREE || t == T_TREE {
+        w.tiles[at(x, y)] = tile
+        w.amount[at(x, y)] = amount
+    }
+}
+
+const BERRIES: [(i32, i32); 6] = [(17, 6), (18, 6), (17, 7), (18, 7), (19, 7), (18, 8)]
+const HOME_ICHOR: [(i32, i32); 6] = [(5, 15), (6, 15), (5, 16), (6, 16), (6, 17), (5, 17)]
+const HOME_ORE: [(i32, i32); 4] = [(17, 17), (18, 17), (17, 18), (18, 18)]
+const FAR_ICHOR: [(i32, i32); 5] = [(30, 8), (31, 8), (30, 9), (31, 9), (29, 8)]
+const FAR_ORE: [(i32, i32); 5] = [(8, 30), (9, 30), (8, 31), (9, 31), (8, 29)]
+const FAR_BERRIES: [(i32, i32); 4] = [(24, 18), (25, 18), (24, 19), (25, 19)]
+const MID_ICHOR: [(i32, i32); 3] = [(36, 37), (37, 36), (37, 37)]
+const GRAZERS: [(i32, i32); 7] = [(12, 19), (13, 19), (12, 20), (14, 20), (22, 27), (23, 27), (22, 28)]
+const RIPPERS: [(i32, i32); 5] = [(28, 29), (30, 31), (33, 10), (10, 33), (35, 35)]
+
+fn World.carve_map(mut w: World) {
+    for y in 0i32..N / 2 {
+        for x in 0i32..N / 2 {
+            let t = terrain(w.map, x, y, w.seed)
+            for k in 0i32..4 {
+                let (a, b) = turn(x, y, 1, k)
+                w.tiles[at(a, b)] = t
+                w.amount[at(a, b)] = if t == T_TREE { rules.TREE_WOOD } else { 0 }
+            }
+        }
+    }
+    for k in 0i32..4 {
+        for i in 0..BERRIES.len() { let (a, b) = turn(BERRIES[i].0, BERRIES[i].1, 1, k); w.put(a, b, T_BUSH, rules.BUSH_FOOD) }
+        for i in 0..FAR_BERRIES.len() { let (a, b) = turn(FAR_BERRIES[i].0, FAR_BERRIES[i].1, 1, k); w.put(a, b, T_BUSH, rules.BUSH_FOOD) }
+        for i in 0..HOME_ICHOR.len() { let (a, b) = turn(HOME_ICHOR[i].0, HOME_ICHOR[i].1, 1, k); w.put(a, b, T_CRYSTAL, rules.CRYSTAL_ICHOR) }
+        for i in 0..FAR_ICHOR.len() { let (a, b) = turn(FAR_ICHOR[i].0, FAR_ICHOR[i].1, 1, k); w.put(a, b, T_CRYSTAL, rules.CRYSTAL_ICHOR) }
+        for i in 0..MID_ICHOR.len() { let (a, b) = turn(MID_ICHOR[i].0, MID_ICHOR[i].1, 1, k); w.put(a, b, T_CRYSTAL, rules.CRYSTAL_ICHOR * 3) }
+        for i in 0..HOME_ORE.len() { let (a, b) = turn(HOME_ORE[i].0, HOME_ORE[i].1, 1, k); w.put(a, b, T_ROCK, rules.ROCK_ORE) }
+        for i in 0..FAR_ORE.len() { let (a, b) = turn(FAR_ORE[i].0, FAR_ORE[i].1, 1, k); w.put(a, b, T_ROCK, rules.ROCK_ORE) }
+    }
+}
+
+fn World.release(mut w: World, kind: i32, x: i32, y: i32, k: i32) {
+    let (a, b) = turn(x, y, 1, k)
+    let (fx, fy) = w.nearest_free(a.to_f32() + 0.5, b.to_f32() + 0.5)
+    let _ = w.spawn(kind, WILD, fx.to_f32() + 0.5, fy.to_f32() + 0.5)
+}
+
+/// Starts a match. `civs[p]` belongs to player `p`; player 0 is the human unless `watch`.
+pub fn World.new(seed: u32, map: i32, civs: [i32], level: i32, watch: bool) -> World {
+    let tries: u32 = 0
+    loop {
+        let w = World.attempt(seed + tries * 7919, map, civs, level, watch)
+        if w.connected() || tries > 20 { return w }
+        tries += 1
+    }
+}
+
+fn World.attempt(seed: u32, map: i32, civs: [i32], level: i32, watch: bool) -> World {
+    let n = at(N - 1, N - 1) + 1
+    let w = World {
+        seed, rng: seed ^ 0x9e3779b9 | 1, map, ents: [], paths: [], queues: [], players: []
+        tiles: Vec.filled<u8>(n, T_FREE), amount: Vec.filled<i32>(n, 0i32)
+        vis: Vec.filled<u8>(n, 0u8), shots: [], events: []
+        cost: Vec.filled<i32>(n, 0i32), came: Vec.filled<i32>(n, 0i32), mark: Vec.filled<i32>(n, 0i32), heap: []
+    }
+    w.carve_map()
+    // Two players start in opposite corners.
+    let corner: [i32; 4] = if civs.len() == 2 { [0, 2, 1, 3] } else { [0, 1, 2, 3] }
+    let shift = w.roll(4)
+    for p in 0..civs.len() {
+        let k = (corner[p] + shift) % 4
+        let (hx, hy) = turn(10, 10, 4, k)
+        let owner = p.to_i32()
+        w.players.push(Player {
+            civ: civs[p], human: p == 0 && !watch, level, techs: Vec.filled<bool>(rules.TECHS.to_u64(), false)
+            home_x: hx.to_f32() + 2.0, home_y: hy.to_f32() + 2.0
+        })
+        let _ = w.erect(rules.building(rules.B_HQ), owner, hx, hy, true)
+        for i in 0i32..5 {
+            let (a, b) = turn(10 + i, 15, 1, k)
+            let _ = w.spawn(if i == 4 { rules.U_SCOUT } else { rules.U_WORKER }, owner, a.to_f32() + 0.5, b.to_f32() + 0.5)
+        }
+    }
+    for k in 0i32..4 {
+        for i in 0..GRAZERS.len() { w.release(rules.GRAZER, GRAZERS[i].0, GRAZERS[i].1, k) }
+        for i in 0..RIPPERS.len() { w.release(rules.RIPPER, RIPPERS[i].0, RIPPERS[i].1, k) }
+        w.release(rules.RELIC, 29, 30, k)
+    }
+    let _ = w.spawn(rules.RELIC, WILD, 40.0, 40.0)
+    w.recount()
+    w.update_sight()
+    w
+}
+
+/// Every base can walk to every other base.
+fn World.connected(mut w: World) -> bool {
+    for k in 1i32..4 {
+        let (a, b) = turn(16, 16, 1, 0)
+        let (c, d) = turn(16, 16, 1, k)
+        w.searches_left = 1
+        w.walker = -1
+        let path: Vec<i32> = []
+        if !w.route(a, b, (c, d, c + 1, d + 1), 0, mut path) { return false }
+    }
+    true
+}
+
+/// Recomputes housing for all players.
+pub fn World.recount(mut w: World) {
+    for p in 0..w.players.len() {
+        let used: i32 = 0
+        let cap: i32 = 0
+        for i in 0..w.ents.len() {
+            let e = w.ents[i]
+            if !e.live || e.owner != p.to_i32() { continue }
+            if rules.is_building(e.kind) {
+                if e.done { cap += rules.def(e.kind).pop }
+                for q in w.queues[i] { if q < TECH { used += rules.def(q).pop } }
+            } else {
+                used += rules.def(e.kind).pop
+            }
+        }
+        w.players[p].used = used
+        w.players[p].cap = std.num.min(cap, rules.POP_MAX)
+    }
+}
+
+/// Refreshes what the human player sees.
+pub fn World.update_sight(mut w: World) {
+    for i in 0..w.vis.len() { if w.vis[i] == 2 { w.vis[i] = 1 } }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != 0 { continue }
+        let r = if e.done { rules.def(e.kind).sight } else { 3 }
+        let cx = e.x.to_i32()
+        let cy = e.y.to_i32()
+        for y in std.num.max(cy - r, 0)..std.num.min(cy + r + 1, N) {
+            for x in std.num.max(cx - r, 0)..std.num.min(cx + r + 1, N) {
+                let dx = x - cx
+                let dy = y - cy
+                if dx * dx + dy * dy <= r * r + r / 2 { w.vis[at(x, y)] = 2 }
+            }
+        }
+    }
+}

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>ICHOR</title>
+<meta name="claude:search" content="ICHOR ist ein isometrisches Retro-Echtzeitstrategiespiel in Pixelgrafik im Stil von Age of Empires mit Science-Fiction-Thema. Man baut auf einem fremden Planeten eine Siedlung, sammelt Nahrung, Holz, Erz und Ichor, steigt durch vier Zeitalter auf und besiegt Computergegner. Game, RTS, Strategie, Aufbauspiel.">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { position: fixed; inset: 0; font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #e8dcc8; }
+  canvas {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    image-rendering: pixelated; touch-action: none; outline: none; user-select: none; -webkit-user-select: none;
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' shape-rendering='crispEdges'%3E%3Cpath d='M2 2v18l5-4 3 7 4-2-3-6h7z' fill='%23f0c050' stroke='%23180806' stroke-width='2'/%3E%3C/svg%3E") 2 2, default;
+  }
+  #full, #trap button {
+    font: inherit; color: #e8dcc8; background: #341c22; border: 1px solid #9a8468; padding: 6px 14px; cursor: pointer;
+  }
+  #full { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); opacity: .75; font-size: 13px; }
+  #full:hover, #full:focus-visible, #trap button:hover { opacity: 1; background: #7a1422; }
+  #trap { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; justify-items: center; text-align: center; padding: 24px; background: #0c1408e8; }
+  #trap h1 { margin: 0; font-size: 22px; color: #ff7a6a; }
+  #trap p { margin: 0; max-width: 46ch; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="view" width="1280" height="720" tabindex="0" aria-label="ICHOR, ein Echtzeit-Strategiespiel. Bedienung mit Maus und Tastatur."></canvas>
+<button id="full" type="button" hidden>Vollbild</button>
+<div id="trap" role="alert" hidden>
+  <h1>Die Kolonie meldet sich nicht mehr.</h1>
+  <p id="why"></p>
+  <button id="again" type="button">Neu starten</button>
+</div>
+<noscript>ICHOR braucht JavaScript und WebAssembly.</noscript>
+<script>
+"use strict";
+const WASM = "%WASM%";
+const TEXTURES = "%TEXTURES%";
+// The game lays out 640x360 logical pixels and draws twice as fine.
+const W = 640, H = 360, PW = 1280, PH = 720, RATE = 32000, CHUNK = 1024;
+const SCREEN_PLAY = 6;
+const SHIFT = 1, CTRL = 2, TOUCH = 4;
+const EV = { move: 0, down: 1, up: 2, right: 3, midDown: 4, midUp: 5, key: 6, keyUp: 7, blur: 8, leave: 9 };
+
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d", { alpha: false });
+const trap = document.getElementById("trap");
+const full = document.getElementById("full");
+const image = ctx.createImageData(PW, PH);
+const pixels = new Uint32Array(image.data.buffer);
+
+let mod, game = null;
+
+async function unpack() {
+  const bytes = Uint8Array.from(atob(WASM), c => c.charCodeAt(0));
+  mod = await WebAssembly.compile(bytes);
+}
+
+async function start() {
+  trap.hidden = true;
+  const e = (await WebAssembly.instantiate(mod, {})).exports;
+  e.__wasm_call_ctors?.();
+  const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+  game = {
+    e, h: e.ic_new(seed),
+    px: e.blood_alloc(PW * PH * 4, 16) >>> 0,
+    snd: e.blood_alloc(CHUNK * 8, 16) >>> 0,
+    info: e.blood_alloc(64, 16) >>> 0,
+  };
+  // The photographed surfaces go in before anything is drawn.
+  // Should they be damaged, the game draws its surfaces itself.
+  if (TEXTURES.length > 16) try {
+    const tex = Uint8Array.from(atob(TEXTURES), c => c.charCodeAt(0));
+    const at = e.blood_alloc(tex.length, 16) >>> 0;
+    new Uint8Array(e.memory.buffer, at, tex.length).set(tex);
+    e.ic_textures(game.h, at, tex.length);
+  } catch (err) { console.warn("Texturen nicht lesbar, es geht ohne weiter"); }
+}
+
+/** Runs a call into the game. A trap leaves the instance unusable, so it is dropped. */
+function guard(f) {
+  if (!game) return;
+  try { f(game); } catch (err) {
+    game = null;
+    console.error(err);
+    document.getElementById("why").textContent = "Das Spiel ist abgestürzt (" + err.message + "). Das laufende Gefecht ist verloren.";
+    trap.hidden = false;
+  }
+}
+
+function probe(g) {
+  g.e.ic_probe(g.h, g.info, 16);
+  const [screen, tick, food, wood, used, cap, selected, mode, camX, camY, winner, paused, age, ore, ichor, menu] = new Int32Array(g.e.memory.buffer, g.info, 16);
+  return { screen, tick, food, wood, used, cap, selected, mode, camX, camY, winner, paused, age, ore, ichor, menu };;
+}
+
+const inBattle = p => p.screen === SCREEN_PLAY && !p.paused;
+
+// ── Picture ──
+let last = 0, frames = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const ms = Math.min(now - last, 200);
+  last = now;
+  guard(g => {
+    g.e.ic_frame(g.h, ms, g.px, PW * PH);
+    pixels.set(new Uint32Array(g.e.memory.buffer, g.px, PW * PH));
+    ctx.putImageData(image, 0, 0);
+    if (frames++ % 20 === 0) full.hidden = !document.fullscreenEnabled || !!document.fullscreenElement || inBattle(probe(g));
+  });
+  pump();
+}
+
+function fit() {
+  const dpr = devicePixelRatio || 1;
+  const s = Math.min(innerWidth / W, innerHeight / H) * dpr;
+  // The picture always fills the window. Where one picture pixel covers a whole number of screen pixels
+  // it stays crisp; at any other scale it is smoothed, because uneven pixels look worse than soft ones.
+  const p = s * W / PW;
+  const whole = Math.round(p) >= 1 && Math.abs(p - Math.round(p)) < 0.01;
+  const k = (whole ? Math.round(p) * PW / W : s) / dpr;
+  canvas.style.width = W * k + "px";
+  canvas.style.height = H * k + "px";
+  canvas.style.imageRendering = whole ? "pixelated" : "auto";
+}
+addEventListener("resize", fit);
+fit();
+
+// ── Sound: short chunks, queued a little ahead ──
+let audio = null, nextAt = 0;
+function wake() {
+  if (!audio) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audio = new Ctx({ latencyHint: "interactive" });
+  }
+  if (audio.state === "suspended" && !document.hidden) audio.resume();
+}
+function pump() {
+  if (!audio || audio.state !== "running") return;
+  if (nextAt < audio.currentTime + 0.01) nextAt = audio.currentTime + 0.03;
+  // While sprites are rendered or the land is painted, frames run long: queue further ahead.
+  let ahead = 0.11;
+  if (game) guard(g => { const s = probe(g).screen; if (s === 0 || s === 5) ahead = 0.5; });
+  while (nextAt < audio.currentTime + ahead && game) guard(g => {
+    g.e.ic_audio(g.h, g.snd, CHUNK * 2);
+    const from = new Float32Array(g.e.memory.buffer, g.snd, CHUNK * 2);
+    const buf = audio.createBuffer(2, CHUNK, RATE);
+    const l = buf.getChannelData(0), r = buf.getChannelData(1);
+    for (let i = 0; i < CHUNK; i++) { l[i] = from[i * 2]; r[i] = from[i * 2 + 1]; }
+    const node = audio.createBufferSource();
+    node.buffer = buf;
+    node.connect(audio.destination);
+    node.start(nextAt);
+    nextAt += CHUNK / RATE;
+  });
+}
+setInterval(pump, 30);
+
+// ── Input ──
+const mods = e => (e.shiftKey ? SHIFT : 0) | (e.ctrlKey || e.metaKey ? CTRL : 0) | (e.pointerType === "touch" ? TOUCH : 0);
+function send(kind, x, y, code, m) { guard(g => g.e.ic_input(g.h, kind, x, y, code, m)); }
+function at(e) {
+  const r = canvas.getBoundingClientRect();
+  return [Math.floor((e.clientX - r.left) * W / r.width), Math.floor((e.clientY - r.top) * H / r.height)];
+}
+const point = (kind, e) => { const [x, y] = at(e); send(kind, x, y, 0, mods(e)); };
+
+// Touch: tap selects, drag draws a box, a long press gives orders, two fingers move the map.
+const fingers = new Map();
+let press = 0, panning = false;
+const middle = () => { const p = [...fingers.values()]; return { clientX: (p[0].clientX + p[1].clientX) / 2, clientY: (p[0].clientY + p[1].clientY) / 2, pointerType: "touch" }; };
+
+// While one mouse button is held, browsers report the others only as moves, so compare the button masks.
+let buttons = 0;
+function mouse(e) {
+  const now = e.buttons, changed = now ^ buttons;
+  buttons = now;
+  if (changed & 1) point(now & 1 ? EV.down : EV.up, e);
+  if (changed & 4) point(now & 4 ? EV.midDown : EV.midUp, e);
+  if (changed & 2 && now & 2) point(EV.right, e);
+}
+
+addEventListener("pointerdown", e => {
+  if (e.target !== canvas) return;
+  e.preventDefault();
+  wake();
+  canvas.focus({ preventScroll: true });
+  canvas.setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch") {
+    fingers.set(e.pointerId, e);
+    clearTimeout(press);
+    if (fingers.size === 2) {
+      panning = true;
+      send(EV.blur, 0, 0, 0, TOUCH);
+      point(EV.move, middle());
+      point(EV.midDown, middle());
+    } else if (fingers.size === 1) {
+      point(EV.down, e);
+      press = setTimeout(() => { if (!panning) { send(EV.blur, 0, 0, 0, TOUCH); point(EV.right, e); navigator.vibrate?.(15); } }, 420);
+    }
+    return;
+  }
+  point(EV.move, e);
+  mouse(e);
+});
+addEventListener("pointermove", e => {
+  if (e.pointerType === "touch") {
+    const old = fingers.get(e.pointerId);
+    if (!old) return;
+    if (Math.hypot(e.clientX - old.clientX, e.clientY - old.clientY) > 8) clearTimeout(press);
+    if (panning) { fingers.set(e.pointerId, e); if (fingers.size === 2) point(EV.move, middle()); } else point(EV.move, e);
+    return;
+  }
+  point(EV.move, e);
+  if (buttons) mouse(e);
+});
+function lift(e) {
+  if (e.pointerType === "touch") {
+    fingers.delete(e.pointerId);
+    clearTimeout(press);
+    if (panning) { if (!fingers.size) { panning = false; send(EV.blur, 0, 0, 0, TOUCH); } } else point(EV.up, e);
+    return;
+  }
+  mouse(e);
+}
+addEventListener("pointerup", lift);
+addEventListener("pointercancel", e => {
+  // The system took the pointer away: drop the gesture instead of finishing it.
+  fingers.delete(e.pointerId);
+  clearTimeout(press);
+  if (!fingers.size) panning = false;
+  buttons = 0;
+  send(EV.blur, 0, 0, 0, 0);
+});
+document.documentElement.addEventListener("pointerleave", () => send(EV.leave, 0, 0, 0, 0));
+addEventListener("contextmenu", e => e.preventDefault());
+
+const CODES = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Escape: 27, Space: 32, Tab: 9, Enter: 13, NumpadEnter: 13, Delete: 46, Backspace: 46 };
+function code(e) {
+  const c = e.code;
+  if (c.startsWith("Key")) return c.charCodeAt(3);
+  if (c.startsWith("Digit") || /^Numpad\d$/.test(c)) return c.charCodeAt(c.length - 1);
+  return CODES[c] ?? 0;
+}
+addEventListener("keydown", e => {
+  const c = code(e);
+  if (!c || document.activeElement?.tagName === "BUTTON" && (c === 13 || c === 32 || c === 9)) return;
+  // Leave browser shortcuts such as reload alone, except control groups.
+  if ((e.ctrlKey || e.metaKey || e.altKey) && !(c >= 48 && c <= 57)) return;
+  e.preventDefault();
+  wake();
+  if (!e.repeat) send(EV.key, 0, 0, c, mods(e));
+});
+addEventListener("keyup", e => { const c = code(e); if (c) send(EV.keyUp, 0, 0, c, mods(e)); });
+function away() { send(EV.blur, 0, 0, 0, 0); send(EV.leave, 0, 0, 0, 0); }
+addEventListener("blur", away);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { away(); guard(g => g.e.ic_pause(g.h)); audio?.suspend(); } else if (audio) audio.resume();
+});
+
+full.addEventListener("click", () => { document.documentElement.requestFullscreen().catch(() => {}); full.hidden = true; canvas.focus(); });
+document.getElementById("again").addEventListener("click", () => start().then(() => canvas.focus()));
+
+/** For automated tests: a read-only look at the match. */
+window.ichorProbe = () => { let p = null; guard(g => { p = probe(g); }); return p; };
+
+unpack().then(start).then(() => { canvas.focus(); requestAnimationFrame(t => { last = t; frame(t); }); }).catch(err => {
+  document.getElementById("why").textContent = "Dieser Browser kann das Spiel nicht starten: " + err.message;
+  trap.hidden = false;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,302 @@
+/// Everything outside the battlefield: title, setup, help, codex, loading, pause and the final report.
+namespace ui
+
+/// A valley under a wide sky; with `scene`, a young colony stands in it.
+fn App.backdrop(mut a: App, scene: bool) {
+    // Painted once, in true colour to match the world: a hazy sky with cloud, two ridges, a mottled meadow.
+    if a.backdrop.len() == 0 {
+        a.backdrop = Vec.filled<u32>((gfx.W * gfx.H).to_u64(), 0xff000000u32)
+        for x in 0i32..gfx.W {
+            let fx = x.to_f32()
+            let far = 150.0 - (std.f32.sin(fx * 0.011 + 1.0) * 20.0 + std.f32.sin(fx * 0.037) * 7.0) - sim.noise(fx * 0.2, 3.0, 9) * 5.0
+            let near = 196.0 - (std.f32.sin(fx * 0.017 + 4.0) * 16.0 + std.f32.sin(fx * 0.051 + 2.0) * 4.0)
+            for y in 0i32..gfx.H {
+                let fy = y.to_f32()
+                let grit = sim.hash2(x, y, 5)
+                if fy < far {
+                    let t = fy / 170.0
+                    let cloud = ramp_up(0.56, 0.8, sim.noise(fx * 0.012 , fy * 0.035, 4) * 0.7 + sim.noise(fx * 0.05 , fy * 0.1, 6) * 0.3) * (1.0 - t * 0.6)
+                    let sun = ramp_up(60.0, 18.0, sim.dist(fx, fy, 520.0, 66.0))
+                    let r = std.f32.lerp(std.f32.lerp(0.36, 0.80, t), 1.0, std.f32.max(cloud * 0.85, sun * 0.9))
+                    let g = std.f32.lerp(std.f32.lerp(0.60, 0.88, t), 1.0, std.f32.max(cloud * 0.85, sun * 0.85))
+                    let b = std.f32.lerp(std.f32.lerp(0.88, 0.92, t), 1.0, std.f32.max(cloud * 0.8, sun * 0.5))
+                    a.backdrop[(y * gfx.W + x).to_u64()] = (gfx.pack(r * 255.0, g * 255.0, b * 255.0))
+                } else if fy < near {
+                    // The far ridge: wooded, hazy, darker in its folds.
+                    let k = 0.8 + sim.noise(fx * 0.09, fy * 0.2, 7) * 0.4 + (grit - 0.5) * 0.12 - (fy - far) * 0.004
+                    a.backdrop[(y * gfx.W + x).to_u64()] = (gfx.pack(k * 74.0, k * 118.0, k * 70.0))
+                } else {
+                    let depth = (fy - near) / 170.0
+                    let m = sim.noise(fx * 0.03, fy * 0.07, 8) * 0.6 + sim.noise(fx * 0.13, fy * 0.3, 9) * 0.4
+                    let k = 0.9 + (m - 0.5) * 0.35 + (grit - 0.5) * 0.14 - depth * 0.12
+                    let dry = ramp_up(0.45, 0.7, m)
+                    a.backdrop[(y * gfx.W + x).to_u64()] = (gfx.pack(k * std.f32.lerp(96.0, 160.0, dry), k * std.f32.lerp(140.0, 160.0, dry), k * std.f32.lerp(56.0, 78.0, dry)))
+                }
+            }
+        }
+    }
+    for y in 0i32..gfx.H { for x in 0i32..gfx.W { a.fb.put(x, y, a.backdrop[(y * gfx.W + x).to_u64()]) } }
+    if !scene || a.job < total_jobs() { return }
+    // (kind, x, y) from back to front.
+    let things: [(i32, i32, i32); 16] = [
+        (30, 40, 232), (31, 74, 226), (30, 250, 230), (31, 282, 236), (11, 160, 268), (12, 286, 282), (16, 70, 318), (31, 18, 282),
+        (27, 236, 318), (27, 262, 326), (0, 120, 300), (0, 96, 322), (4, 206, 296), (1, 300, 312), (30, 330, 332), (32, 180, 338),
+    ]
+    for k in 0..things.len() {
+        let (kind, x, y) = things[k]
+        let step: i32 = if art.turns(kind) && kind != 4 { match ((a.t * 5.0).to_i32() + k.to_i32()) % 4 { 1 => 1, 3 => 2, _ => 0 } } else { 0 }
+        a.fb.blit(a.at.px, a.sprite(kind, 0.5, step), x, y, team(k.to_i32() % 2), 0, 16)
+    }
+}
+
+/// The game's name in amber letters.
+fn App.logo(mut a: App, x: i32, y: i32, k: i32) {
+    let _ = a.fb.text_scaled("ICHOR", x + k / 2 + 1, y + k / 2 + 1, gfx.col(gfx.R_LEATHER, 1), k)
+    let _ = a.fb.text_scaled("ICHOR", x - 1, y - 1, gfx.col(gfx.R_LEATHER, 2), k)
+    for r in 0i32..7 * k {
+        a.fb.clip(0, y + r, gfx.W, y + r + 1)
+        let s = 7.4 - r.to_f32() * 4.4 / (7 * k).to_f32()
+        let _ = a.fb.text_scaled("ICHOR", x, y, gfx.col(gfx.R_LIQUID, s.to_i32()), k)
+    }
+    a.fb.unclip()
+}
+
+fn App.draw_load(mut a: App) {
+    // A few sprites per frame keep the page alive; the bar shows how many are done.
+    a.at.left = (9000.0 * a.pace).to_i32()
+    while a.at.left > 0 { if !a.load_step() { a.screen = S_TITLE; break } }
+    a.backdrop(false)
+    a.logo(222, 110, 7)
+    let k = a.job * 240 / total_jobs()
+    a.fb.rect(199, 210, 242, 10, gfx.col(gfx.R_PANEL, 1))
+    a.fb.frame(199, 210, 242, 10, gfx.col(gfx.R_BONE, 5))
+    a.fb.grad(200, 211, k, 8, gfx.R_GOLD, 6.5, 4.0)
+    let text: str = if a.job < 90 { "Siedler werden geweckt ..." } else if a.job < 210 { "Häuser werden gezimmert ..." } else { "Wälder werden gepflanzt ..." }
+    a.fb.text_mid(text, 320, 228, gfx.col(gfx.R_LEATHER, 1))
+    a.syn.mood(0, 0.1, false)
+}
+
+fn App.draw_title(mut a: App) {
+    a.backdrop(true)
+    a.logo(338, 40, 9)
+    a.fb.text_mid("Gestrandet auf einer fremden Welt", 469, 115, gfx.col(gfx.R_LEATHER, 0))
+    a.fb.text_mid("Gestrandet auf einer fremden Welt", 468, 114, ink(7))
+    let x: i32 = 383
+    a.panel(x - 12, 144, 194, 146)
+    if a.button(x, 156, 170, 24, "Gefecht", true) { a.screen = S_SETUP }
+    if a.button(x, 186, 170, 24, "Anleitung", false) { a.back = S_TITLE; a.screen = S_HELP }
+    if a.button(x, 216, 170, 24, "Kodex", false) { a.back = S_TITLE; a.screen = S_CODEX }
+    a.volume_rows(x, 252)
+    a.fb.text_right("Geschrieben in Blood", 632, 346, gfx.col(gfx.R_GRASS, 7))
+    a.syn.mood(0, 0.25, false)
+}
+
+/// Two rows of volume steps for music and effects.
+fn App.volume_rows(mut a: App, x: i32, y: i32) {
+    for r in 0i32..2 {
+        let v = if a.muted { 0 } else if r == 0 { a.music } else { a.sound }
+        let _ = a.fb.text(if r == 0 { "Musik" } else { "Effekte" }, x, y + r * 15 + 2, ink(5))
+        for k in 0i32..10 {
+            let bx = x + 50 + k * 12
+            let hot = a.inside(bx, y + r * 15, 12, 13)
+            a.fb.rect(bx, y + r * 15 + 10 - k, 9, k + 2, gfx.col(if k < v { gfx.R_GOLD } else { gfx.R_PANEL }, if hot { 6 } else { 4 }))
+            if hot && a.click {
+                a.click = false
+                a.muted = false
+                let n = if v == k + 1 { k } else { k + 1 }
+                if r == 0 { a.music = n } else { a.sound = n }
+                a.beep(audio.CLICK)
+            }
+        }
+    }
+}
+
+/// A row of choices. Answers the new choice.
+fn App.choose(mut a: App, x: i32, y: i32, w: i32, label: str, now: i32, names: [str]) -> i32 {
+    let _ = a.fb.text(label, x, y + 5, ink(5))
+    let n = names.len().to_i32()
+    let pick = now
+    for k in 0..names.len() { if a.button(x + 80 + k.to_i32() * (w / n), y, w / n - 4, 18, names[k], now == k.to_i32()) { pick = k.to_i32() } }
+    pick
+}
+
+fn App.draw_setup(mut a: App) {
+    a.backdrop(false)
+    a.panel(16, 12, 608, 336)
+    a.fb.text_mid("Gefecht: Wähle dein Volk", 320, 22, gfx.col(gfx.R_GOLD, 6))
+    for f in 0i32..rules.CIVS {
+        let x = 28 + f * 196
+        let on = a.civ == f
+        let hot = a.inside(x, 38, 190, 150)
+        a.fb.grad(x, 38, 190, 150, if on { gfx.R_GRASS } else { gfx.R_PANEL }, if on { 3.4 } else { 2.4 }, if on { 1.6 } else { 1.0 })
+        a.fb.frame(x, 38, 190, 150, if on { gfx.col(gfx.R_GOLD, 6) } else { gfx.col(gfx.R_BONE, if hot { 5 } else { 2 }) })
+        // The people's own unit leads, twice life size; the common ranks stand behind it.
+        a.fb.blit_fit(a.at.px, a.sprite(rules.U_UNIQUE + f, 0.7854, 0), x + 6, 40, 72, 52, team(0), if on { 0 } else { -1 })
+        let line: [i32; 3] = [5, 1, 0]
+        for k in 0..3 {
+            let s = a.sprite(line[k], 0.7854, 0)
+            a.fb.blit(a.at.px, s, x + 100 + k.to_i32() * 34, 84, team(0), if on { 0 } else { -1 }, 16)
+        }
+        let _ = a.fb.text(rules.civ_name(f), x + 8, 94, gfx.col(if on { gfx.R_GOLD } else { gfx.R_TEXT }, 6))
+        let _ = a.fb.text_wrap(rules.civ_text(f), x + 8, 107, 176, ink(if on { 7 } else { 5 }))
+        if hot && a.click { a.click = false; a.civ = f; a.beep(if f == 1 { audio.YES_D } else { audio.YES_S }) }
+    }
+    a.map = a.choose(30, 196, 498, "Schlachtfeld", a.map, [rules.map_name(0), rules.map_name(1), rules.map_name(2)])
+    let _ = a.fb.text(rules.map_text(a.map), 110, 217, ink(4))
+    a.foes = a.choose(30, 230, 498, "Gegner", a.foes - 1, ["Einer", "Zwei", "Drei"]) + 1
+    a.level = a.choose(30, 252, 498, "Stärke", a.level, [rules.level_name(0), rules.level_name(1), rules.level_name(2)])
+    let _ = a.fb.text(match a.level { 0 => "Der Computer verdient ein Fünftel weniger und greift spät an.", 1 => "Der Computer verdient so viel wie du.", _ => "Der Computer verdient ein Viertel mehr und greift früh an." }, 110, 273, ink(4))
+    a.speed = a.choose(30, 286, 498, "Tempo", a.speed, ["Gemächlich", "Normal", "Schnell"])
+    if a.button(30, 318, 110, 22, "Zurück", false) { a.leave() }
+    if a.button(444, 314, 166, 26, "Schlacht beginnen", true) { a.begin() }
+}
+
+fn App.leave(mut a: App) {
+    a.screen = if a.screen == S_SETUP { S_TITLE } else { a.back }
+}
+
+fn App.draw_help(mut a: App) {
+    a.backdrop(false)
+    a.panel(16, 12, 608, 336)
+    a.fb.text_mid("Anleitung", 320, 22, gfx.col(gfx.R_GOLD, 6))
+    let left: [(str, str); 7] = [
+        ("Ziel", "Zerstöre alle Gebäude deiner Gegner. Mauern zählen nicht."),
+        ("Rohstoffe", "Nahrung von Beeren, Grasern und Feldern, Holz aus dem Wald, Erz und Ichor aus Fels und Kristall. Siedler tragen alles zum Koloniezentrum oder ins passende Lager."),
+        ("Wohnraum", "Jede Einheit braucht Platz. Wohnmodule schaffen ihn, bis höchstens 100."),
+        ("Zeitalter", "Landung, Siedlung, Schmiedezeit, Sternenzeit. Der Aufstieg im Koloniezentrum kostet Nahrung, später auch Ichor, und braucht zwei Gebäude des laufenden Zeitalters."),
+        ("Konter", "Lanzer schlagen Reiter, Reiter schlagen Schützen, Schützen schlagen Lanzer. Nur Brecher und Werfer knacken Mauern schnell."),
+        ("Relikte", "Ein Siedler trägt sie ins Archiv. Dort liefern sie Ichor, solange das Archiv steht."),
+        ("Wildnis", "Graser sind Nahrung, Reißer sind Ärger."),
+    ]
+    let y: i32 = 40
+    for k in 0..left.len() {
+        let (h, t) = left[k]
+        let _ = a.fb.text(h, 30, y, gfx.col(gfx.R_GOLD, 6))
+        y = a.fb.text_wrap(t, 96, y, 228, ink(5)) + 5
+    }
+    let keys: [(str, str); 16] = [
+        ("Linksklick", "auswählen, Rahmen ziehen"), ("Doppelklick", "alle gleichen im Bild"), ("Umschalt", "zur Auswahl hinzufügen"),
+        ("Rechtsklick", "gehen, angreifen, sammeln, jagen"), ("auf Gebäude", "bauen, reparieren, abliefern"), ("A + Klick", "Angriff mit Vorrücken"), ("S / D / F", "Halt, Stellung, Patrouille"),
+        ("Q bis G", "Felder der Befehlskarte"), ("Mauer / Entf", "ziehen / abbrechen, abreißen"), ("Umsch. + 1–9", "Gruppe bilden"), ("1–9", "Gruppe wählen, doppelt: hinspringen"),
+        ("Pfeile, Rand", "Karte bewegen"), ("Mitteltaste", "Karte ziehen"), ("Leertaste", "zum letzten Angriff"), ("B / Tab", "Zentrum / untätiger Siedler"), ("Esc, P / M", "Pause / Ton"),
+    ]
+    a.fb.rect(332, 40, 1, 268, gfx.col(gfx.R_BONE, 2))
+    for k in 0..keys.len() {
+        let (h, t) = keys[k]
+        let ky = 40 + k.to_i32() * 17
+        let _ = a.fb.text(h, 344, ky, gfx.col(gfx.R_GOLD, 6))
+        let _ = a.fb.text(t, 428, ky, ink(5))
+    }
+    if a.button(30, 320, 110, 20, "Zurück", false) { a.leave() }
+}
+
+fn App.draw_codex(mut a: App) {
+    a.backdrop(false)
+    a.panel(16, 12, 608, 336)
+    a.fb.text_mid("Kodex", 320, 22, gfx.col(gfx.R_GOLD, 6))
+    for k in 0i32..rules.KINDS {
+        let x = 28 + k % 7 * 38
+        let y = 38 + k / 7 * 46
+        let hot = a.inside(x, y, 36, 44)
+        a.fb.grad(x, y, 36, 44, if a.codex == k { gfx.R_GRASS } else { gfx.R_PANEL }, 2.4, if hot || a.codex == k { 5.0 } else { 3.4 })
+        a.fb.frame(x, y, 36, 44, gfx.col(if a.codex == k { gfx.R_GOLD } else { gfx.R_BONE }, if hot || a.codex == k { 6 } else { 2 }))
+        a.icon(k, x + 2, y + 3, 32, 38, 0, if k >= rules.WILD { sim.WILD } else { 0 })
+        if hot && a.click { a.click = false; a.codex = k; a.beep(audio.CLICK) }
+    }
+    let k = a.codex
+    let d = rules.def(k)
+    a.fb.grad(306, 38, 300, 112, gfx.R_GRASS, 4.4, 3.0)
+    a.fb.frame(306, 38, 300, 112, gfx.col(gfx.R_BONE, 3))
+    let owner: i32 = if k >= rules.WILD { sim.WILD } else { 0 }
+    let turn = (a.t * 1.6).to_i32().to_f32() * 0.7854
+    let step: i32 = if art.turns(k) && art.frames(k) > 1 { match (a.t * 6.0).to_i32() % 4 { 1 => 1, 3 => 2, _ => 0 } } else { 0 }
+    let s = a.sprite(k, turn, step)
+    // As large as the box allows, at most twice life size.
+    a.fb.blit_fit(a.at.px, s, 312, 42, 288, 104, team(owner), 0)
+    let _ = a.fb.text(rules.name(k), 308, 156, gfx.col(gfx.R_GOLD, 6))
+    let what: str = if k >= rules.TREE { "Landschaft" } else if k >= rules.WILD { "Wildnis" } else if rules.is_building(k) { "Gebäude" } else if k >= rules.U_UNIQUE { rules.civ_name(k - rules.U_UNIQUE) } else { "Einheit" }
+    a.fb.text_right(what, 606, 156, ink(4))
+    let y = a.fb.text_wrap(rules.role_text(k), 308, 169, 296, ink(6)) + 3
+    if k < rules.RELIC {
+        let tenths = (d.range * 10.0 + 0.5).to_i32()
+        let reach = if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10},${tenths % 10}" }
+        let _ = a.fb.text("Leben ${d.hp}   Panzerung ${d.armor}/${d.parmor}${if d.dmg > 0 { "   Angriff ${d.dmg}" } else { "" }}${if d.range >= 1.5 { "   Reichweite $reach" } else { "" }}", 308, y, ink(5))
+        y += 11
+    }
+    let c = rules.cost(k)
+    if c[0] + c[1] + c[2] + c[3] > 0 {
+        let cx: i32 = 308
+        for r in 0i32..4 {
+            if c[r.to_u64()] == 0 { continue }
+            a.res_icon(r, cx, y)
+            cx = a.fb.text("${c[r.to_u64()]}", cx + 11, y, ink(6)) + 9
+        }
+        let _ = a.fb.text("${d.secs} s   ab: ${rules.age_name(d.age)}", cx + 4, y, ink(4))
+        y += 12
+    }
+    let _ = a.fb.text_wrap(rules.lore(k), 308, y + 4, 296, gfx.col(gfx.R_BONE, 6))
+    let _ = a.fb.text_wrap("Drei Flotten strandeten auf einer Gartenwelt. Wer zuerst aus Wrackteilen und fremdem Holz wieder zu den Sternen findet, bestimmt, wem der Ichor gehört.", 308, 296, 296, ink(4))
+    if a.button(30, 320, 110, 20, "Zurück", false) { a.leave() }
+}
+
+fn App.draw_ground_load(mut a: App) {
+    let more = a.paint_ground(std.num.max((10.0 * a.pace).to_i32(), 2))
+    a.backdrop(false)
+    a.panel(200, 96, 240, 170)
+    a.fb.text_mid(rules.map_name(a.map), 320, 106, gfx.col(gfx.R_GOLD, 6))
+    // The map takes shape as a small picture.
+    a.fb.rect(240, 150, 160, 80, 0)
+    for j in 0i32..80 {
+        let gy = j * 16 * gfx.K
+        if gy >= a.ground_row { break }
+        for i in 0i32..160 { a.fb.put(240 + i, 150 + j, a.ground[(gy * GW * gfx.K + i * 16 * gfx.K).to_u64()]) }
+    }
+    let _ = a.fb.text_wrap(rules.map_text(a.map), 212, 120, 216, ink(5))
+    a.fb.text_mid("Die Fähre setzt auf ...", 320, 244, ink(4))
+    if !more { a.screen = S_PLAY; a.say("Die Fähre ist gelandet. Sammle Nahrung und Holz!", gfx.R_TEXT) }
+}
+
+fn App.draw_pause(mut a: App) {
+    a.fb.dim(0, 0, gfx.W, gfx.H, 2)
+    a.panel(220, 70, 200, 208)
+    a.fb.text_mid("Pause", 320, 80, gfx.col(gfx.R_GOLD, 6))
+    if a.button(240, 98, 160, 22, "Weiter", true) { a.paused = false }
+    if a.button(240, 124, 160, 22, "Anleitung", false) { a.back = S_PLAY; a.screen = S_HELP }
+    if a.button(240, 150, 160, 22, if a.lessons { "Berater ausblenden" } else { "Berater einblenden" }, false) { a.lessons = !a.lessons }
+    a.volume_rows(240, 182)
+    if a.button(240, 222, 160, 22, "Neu beginnen", false) { a.begin() }
+    if a.button(240, 248, 160, 22, "Aufgeben", false) { a.screen = S_TITLE; a.paused = false }
+}
+
+fn App.draw_end(mut a: App) {
+    let won = a.w.winner == 0
+    a.backdrop(true)
+    a.panel(340, 40, 284, 270)
+    let title: str = if won { "SIEG" } else { "NIEDERLAGE" }
+    let _ = a.fb.text_scaled(title, 482 - gfx.text_width(title), 54, gfx.col(if won { gfx.R_GOLD } else { gfx.R_BLOOD }, 6), 2)
+    let text: str = if won {
+        match a.civ { 0 => "Die Glocken der Synode läuten über dem Tal. Diese Welt hat einen Herrn.", 1 => "Die Laderäume sind voll, die Clans feiern. Der Ichor gehört der Drift.", _ => "Die Flagge der Flotte weht über dem Tal. Der Kernbund kehrt zu den Sternen zurück." }
+    } else { "Deine Siedlung liegt in Trümmern. Das Gras wächst schon über die Fundamente." }
+    let y = a.fb.text_wrap(text, 354, 78, 256, ink(5)) + 8
+    let s = a.w.tick / rules.TPS
+    let _ = a.fb.text("Dauer ${s / 60} min ${s % 60} s", 354, y, ink(4))
+    y += 18
+    let cols: [(str, i32); 4] = [("Alter", 480), ("Truppen", 528), ("Absch.", 570), ("Verl.", 612)]
+    for k in 0..4 { let (h, cx) = cols[k]; a.fb.text_right(h, cx, y, ink(4)) }
+    // Falling early leaves several rivals, and none of them has won yet.
+    let standing: i32 = 0
+    for q in a.w.players { if q.alive { standing += 1 } }
+    for p in 0..a.w.players.len() {
+        let q = a.w.players[p]
+        let ry = y + 16 + p.to_i32() * 18
+        a.fb.rect(352, ry - 3, 262, 15, gfx.col(gfx.R_PANEL, if standing == 1 && a.w.winner == p.to_i32() { 4 } else { 1 }))
+        a.fb.rect(354, ry, 8, 8, gfx.col(gfx.R_PLAYER + p.to_i32(), 5))
+        let _ = a.fb.text(if p == 0 { "Du" } else { rival(p.to_i32(), q.civ) }, 368, ry, ink(7))
+        a.fb.text_right("${q.age + 1}", 480, ry, ink(6))
+        a.fb.text_right("${q.trained}", 528, ry, ink(6))
+        a.fb.text_right("${q.kills}", 570, ry, ink(6))
+        a.fb.text_right("${q.losses}", 612, ry, ink(6))
+    }
+    if a.button(354, 276, 124, 24, "Noch einmal", true) { a.screen = S_SETUP }
+    if a.button(486, 276, 124, 24, "Hauptmenü", false) { a.screen = S_TITLE }
+}

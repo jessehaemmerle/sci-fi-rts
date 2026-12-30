@@ -1,0 +1,175 @@
+/// A* over the tile grid, followed by string pulling.
+namespace sim
+
+fn World.heap_push(mut w: World, key: u64) {
+    w.heap.push(key)
+    let i = w.heap.len() - 1
+    while i > 0 {
+        let up = (i - 1) / 2
+        if w.heap[up] <= w.heap[i] { break }
+        let t = w.heap[up]
+        w.heap[up] = w.heap[i]
+        w.heap[i] = t
+        i = up
+    }
+}
+
+fn World.heap_pop(mut w: World) -> u64 {
+    let top = w.heap[0]
+    let last = w.heap.pop() ?? 0
+    let n = w.heap.len()
+    if n > 0 {
+        w.heap[0] = last
+        let i: u64 = 0
+        while true {
+            let c = i * 2 + 1
+            if c >= n { break }
+            if c + 1 < n && w.heap[c + 1] < w.heap[c] { c += 1 }
+            if w.heap[i] <= w.heap[c] { break }
+            let t = w.heap[c]
+            w.heap[c] = w.heap[i]
+            w.heap[i] = t
+            i = c
+        }
+    }
+    top
+}
+
+/// Octile distance (10 per straight step) from a tile to a rectangle.
+fn guess(x: i32, y: i32, r: (i32, i32, i32, i32)) -> i32 {
+    let dx = std.num.max(std.num.max(r.0 - x, x - (r.2 - 1)), 0)
+    let dy = std.num.max(std.num.max(r.1 - y, y - (r.3 - 1)), 0)
+    if dx > dy { dx * 10 + dy * 4 } else { dy * 10 + dx * 4 }
+}
+
+/// Whether anyone can stand on a tile.
+@inline
+pub fn World.free(w: World, x: i32, y: i32) -> bool {
+    if !inside(x, y) { return false }
+    let t = w.tiles[at(x, y)]
+    t == T_FREE || t == T_FARM
+}
+
+/// Whether `owner` can stand on a tile: free ground, fields and its own gates.
+@inline
+pub fn World.pass(w: World, x: i32, y: i32, owner: i32) -> bool {
+    if !inside(x, y) { return false }
+    let t = w.tiles[at(x, y)]
+    t == T_FREE || t == T_FARM || t == T_GATE && w.amount[at(x, y)] == owner
+}
+
+/// `pass` for whoever the current path search is for.
+@inline
+fn World.go(w: World, x: i32, y: i32) -> bool { w.pass(x, y, w.walker) }
+
+/// Finds a way from a tile to within `reach` tiles of the rectangle and writes it to `out`, last step first.
+/// Answers false when the goal is out of reach; `out` then leads as close as possible.
+pub fn World.route(mut w: World, sx: i32, sy: i32, goal: (i32, i32, i32, i32), reach: i32, mut out: Vec<i32>) -> bool {
+    out.clear()
+    if !inside(sx, sy) { return false }
+    w.searches_left -= 1
+    w.search += 1
+    w.heap.clear()
+    let start = at(sx, sy)
+    w.mark[start] = w.search
+    w.cost[start] = 0
+    w.came[start] = -1
+    w.heap_push((guess(sx, sy, goal).to_u64() << 32) | start)
+    let best = start
+    let best_h: i32 = guess(sx, sy, goal)
+    let found = false
+    while w.heap.len() > 0 {
+        let key = w.heap_pop()
+        let cur = key & 0xffffffff
+        let x = cur.to_i32() % N
+        let y = cur.to_i32() / N
+        let g = w.cost[cur]
+        let h = guess(x, y, goal)
+        if (key >> 32).to_i32() > g + h { continue }
+        if h < best_h { best_h = h; best = cur }
+        if x >= goal.0 - reach && x < goal.2 + reach && y >= goal.1 - reach && y < goal.3 + reach { best = cur; found = true; break }
+        for dy in -1i32..=1 {
+            for dx in -1i32..=1 {
+                if dx == 0 && dy == 0 { continue }
+                let nx = x + dx
+                let ny = y + dy
+                if !w.go(nx, ny) { continue }
+                // No squeezing between two corners.
+                if dx != 0 && dy != 0 && (!w.go(x + dx, y) || !w.go(x, y + dy)) { continue }
+                let ng = g + (if dx != 0 && dy != 0 { 14 } else { 10 })
+                let ni = at(nx, ny)
+                if w.mark[ni] == w.search && w.cost[ni] <= ng { continue }
+                w.mark[ni] = w.search
+                w.cost[ni] = ng
+                w.came[ni] = cur.to_i32()
+                w.heap_push(((ng + guess(nx, ny, goal)).to_u64() << 32) | ni)
+            }
+        }
+    }
+    let c = best.to_i32()
+    while c >= 0 && c != start.to_i32() {
+        out.push(c)
+        c = w.came[c.to_u64()]
+    }
+    w.pull_tight(sx, sy, mut out)
+    found
+}
+
+/// Drops waypoints that can be skipped in a straight line.
+fn World.pull_tight(w: World, sx: i32, sy: i32, mut out: Vec<i32>) {
+    if out.len() < 3 { return }
+    let keep: Vec<i32> = []
+    let x = sx
+    let y = sy
+    let i = out.len().to_i32() - 1
+    while i >= 0 {
+        // Farthest visible waypoint, looking at most 12 steps ahead.
+        let j = std.num.max(i - 12, 0)
+        while j < i && !w.clear_line(x, y, out[j.to_u64()] % N, out[j.to_u64()] / N) { j += 1 }
+        keep.push(out[j.to_u64()])
+        x = out[j.to_u64()] % N
+        y = out[j.to_u64()] / N
+        i = j - 1
+    }
+    out.clear()
+    while keep.len() > 0 { out.push(keep.pop() ?? 0) }
+}
+
+/// Whether a unit fits through the straight corridor between two tile centres.
+fn World.clear_line(w: World, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+    let dx = (x1 - x0).to_f32()
+    let dy = (y1 - y0).to_f32()
+    let len = std.f32.sqrt(dx * dx + dy * dy)
+    if len < 0.5 { return true }
+    let n = (len * 3.0).to_i32() + 1
+    let ox = -dy / len * 0.36
+    let oy = dx / len * 0.36
+    for i in 0i32..=n {
+        let t = i.to_f32() / n.to_f32()
+        let x = x0.to_f32() + 0.5 + dx * t
+        let y = y0.to_f32() + 0.5 + dy * t
+        if !w.go((x + ox).to_i32(), (y + oy).to_i32()) || !w.go((x - ox).to_i32(), (y - oy).to_i32()) { return false }
+    }
+    true
+}
+
+/// Nearest free tile to a point, searched in growing squares.
+pub fn World.nearest_free(w: World, x: f32, y: f32) -> (i32, i32) {
+    let cx = x.to_i32()
+    let cy = y.to_i32()
+    if w.free(cx, cy) { return (cx, cy) }
+    for r in 1i32..14 {
+        let best: f32 = 999.0
+        let hit = (cx, cy)
+        for yy in cy - r..=cy + r {
+            for xx in cx - r..=cx + r {
+                if (yy == cy - r || yy == cy + r || xx == cx - r || xx == cx + r) && w.free(xx, yy) {
+                    let d = dist(x, y, xx.to_f32() + 0.5, yy.to_f32() + 0.5)
+                    if d < best { best = d; hit = (xx, yy) }
+                }
+            }
+        }
+        if best < 999.0 { return hit }
+    }
+    (cx, cy)
+}

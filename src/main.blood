@@ -1,0 +1,80 @@
+/// The door to the browser. The page owns the canvas and the speakers; everything else happens in here.
+/// State lives behind one handle and never crosses the border.
+namespace ichor
+
+/// Creates the game. Returns its handle.
+@export("ic_new")
+pub fn ic_new(seed: u32) -> u64 { std.hot.box_new<ui.App>(ui.App.new(seed)) }
+
+/// Feeds one input event; see `ui.App.input` for the codes.
+@export("ic_input")
+pub fn ic_input(h: u64, kind: i32, x: i32, y: i32, code: i32, mods: i32) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    a.input(kind, x, y, code, mods)
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    1
+}
+
+/// Advances by `ms` milliseconds and writes 1280x720 RGBA pixels.
+@export("ic_frame")
+pub fn ic_frame(h: u64, ms: f32, mut out: [u32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    a.frame(ms)
+    a.fb.present(mut out)
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    1
+}
+
+/// Hands in the packed textures of assets/textures.bin. Call it before the first frame: sprites and ground
+/// painted afterwards wear them. Without it everything is drawn from formulas alone.
+@export("ic_textures")
+pub fn ic_textures(h: u64, data: [u8]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    let ok = a.at.textures(data)
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    if ok { 1 } else { 0 }
+}
+
+/// Renders the next stretch of interleaved stereo sound at 32 kHz.
+@export("ic_audio")
+pub fn ic_audio(h: u64, mut out: [f32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    a.syn.render(mut out)
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    1
+}
+
+/// Pauses a running match, for when the tab loses the player's attention.
+@export("ic_pause")
+pub fn ic_pause(h: u64) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    if a.screen == ui.S_PLAY { a.paused = true }
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    1
+}
+
+/// Read-only figures for automated tests: screen, tick, food, wood, housing used, housing cap, selection, mode, camera, winner, paused, age, ore, Ichor, menu page.
+@export("ic_probe")
+pub fn ic_probe(h: u64, mut out: [i32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    let p = a.w.players[0]
+    let list: [i32; 16] = [
+        a.screen, a.w.tick, p.res[0], p.res[1], p.used, p.cap, a.sel.len().to_i32(), a.mode, a.cam_x.to_i32(), a.cam_y.to_i32(), a.w.winner,
+        if a.paused { 1 } else { 0 }, p.age, p.res[2], p.res[3], a.menu,
+    ]
+    for i in 0..std.num.min(out.len(), 16) { out[i] = list[i] }
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    1
+}
+
+/// Everything exported must be reachable from the package entry.
+@export("ic_root")
+pub fn root(flag: u32) -> u32 {
+    if flag != 0x4943_4852 { return 0 }
+    let h = ic_new(1)
+    let px: [u32; 1] = [0u32]
+    let wave: [f32; 2] = [0.0f32, 0.0]
+    let info: [i32; 1] = [0i32]
+    let none: [u8; 1] = [0u8]
+    ic_textures(h, none) + ic_input(h, 0, 0, 0, 0, 0) + ic_frame(h, 0.0, mut px) + ic_audio(h, mut wave) + ic_pause(h) + ic_probe(h, mut info)
+}
