@@ -3,24 +3,39 @@ namespace ui
 
 /// A valley under a wide sky; with `scene`, a young colony stands in it.
 fn App.backdrop(mut a: App, scene: bool) {
-    a.fb.grad(0, 0, gfx.W, 200, gfx.R_WATER, 4.6, 7.4)
-    a.fb.disc(520, 70, 22, gfx.col(gfx.R_SAND, 7), 16)
-    for k in 0i32..5 {
-        let x = ((sim.hash2(k, 1, 4) * 760.0 + a.t * (3.0 + k.to_f32())).to_i32() % 760) - 60
-        let y = 30 + (sim.hash2(k, 2, 4) * 70.0).to_i32()
-        for j in 0i32..4 { a.fb.disc(x + j * 13, y + (j % 2) * 4, 9 + (j * 5) % 4, gfx.col(gfx.R_WHITE, 7), 13) }
+    // Painted once, in true colour to match the world: a hazy sky with cloud, two ridges, a mottled meadow.
+    if a.backdrop.len() == 0 {
+        a.backdrop = Vec.filled<u32>((gfx.W * gfx.H).to_u64(), 0xff000000u32)
+        for x in 0i32..gfx.W {
+            let fx = x.to_f32()
+            let far = 150.0 - (std.f32.sin(fx * 0.011 + 1.0) * 20.0 + std.f32.sin(fx * 0.037) * 7.0) - sim.noise(fx * 0.2, 3.0, 9) * 5.0
+            let near = 196.0 - (std.f32.sin(fx * 0.017 + 4.0) * 16.0 + std.f32.sin(fx * 0.051 + 2.0) * 4.0)
+            for y in 0i32..gfx.H {
+                let fy = y.to_f32()
+                let grit = sim.hash2(x, y, 5)
+                if fy < far {
+                    let t = fy / 170.0
+                    let cloud = ramp_up(0.56, 0.8, sim.noise(fx * 0.012 , fy * 0.035, 4) * 0.7 + sim.noise(fx * 0.05 , fy * 0.1, 6) * 0.3) * (1.0 - t * 0.6)
+                    let sun = ramp_up(60.0, 18.0, sim.dist(fx, fy, 520.0, 66.0))
+                    let r = std.f32.lerp(std.f32.lerp(0.36, 0.80, t), 1.0, std.f32.max(cloud * 0.85, sun * 0.9))
+                    let g = std.f32.lerp(std.f32.lerp(0.60, 0.88, t), 1.0, std.f32.max(cloud * 0.85, sun * 0.85))
+                    let b = std.f32.lerp(std.f32.lerp(0.88, 0.92, t), 1.0, std.f32.max(cloud * 0.8, sun * 0.5))
+                    a.backdrop[(y * gfx.W + x).to_u64()] = (gfx.pack(r * 255.0, g * 255.0, b * 255.0))
+                } else if fy < near {
+                    // The far ridge: wooded, hazy, darker in its folds.
+                    let k = 0.8 + sim.noise(fx * 0.09, fy * 0.2, 7) * 0.4 + (grit - 0.5) * 0.12 - (fy - far) * 0.004
+                    a.backdrop[(y * gfx.W + x).to_u64()] = (gfx.pack(k * 74.0, k * 118.0, k * 70.0))
+                } else {
+                    let depth = (fy - near) / 170.0
+                    let m = sim.noise(fx * 0.03, fy * 0.07, 8) * 0.6 + sim.noise(fx * 0.13, fy * 0.3, 9) * 0.4
+                    let k = 0.9 + (m - 0.5) * 0.35 + (grit - 0.5) * 0.14 - depth * 0.12
+                    let dry = ramp_up(0.45, 0.7, m)
+                    a.backdrop[(y * gfx.W + x).to_u64()] = (gfx.pack(k * std.f32.lerp(96.0, 160.0, dry), k * std.f32.lerp(140.0, 160.0, dry), k * std.f32.lerp(56.0, 78.0, dry)))
+                }
+            }
+        }
     }
-    for x in 0i32..gfx.W {
-        let fx = x.to_f32()
-        let far = 150 - (std.f32.sin(fx * 0.011 + 1.0) * 20.0 + std.f32.sin(fx * 0.037) * 7.0).to_i32()
-        a.fb.rect(x, far, 1, gfx.H - far, gfx.col(gfx.R_FOREST, 5))
-        a.fb.rect(x, far, 1, 2, gfx.col(gfx.R_FOREST, 6))
-        // Tree tops along the ridge.
-        if sim.hash2(x, 3, 9) > 0.55 { a.fb.rect(x, far - 1 - (sim.hash2(x, 4, 9) * 3.0).to_i32(), 1, 4, gfx.col(gfx.R_FOREST, 4)) }
-        let near = 196 - (std.f32.sin(fx * 0.017 + 4.0) * 16.0 + std.f32.sin(fx * 0.051 + 2.0) * 4.0).to_i32()
-        a.fb.rect(x, near, 1, gfx.H - near, gfx.col(gfx.R_GRASS, 5))
-    }
-    a.fb.grad(0, 226, gfx.W, gfx.H - 226, gfx.R_GRASS, 5.0, 3.0)
+    for y in 0i32..gfx.H { for x in 0i32..gfx.W { a.fb.put(x, y, a.backdrop[(y * gfx.W + x).to_u64()]) } }
     if !scene || a.job < total_jobs() { return }
     // (kind, x, y) from back to front.
     let things: [(i32, i32, i32); 16] = [

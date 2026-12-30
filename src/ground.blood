@@ -41,8 +41,35 @@ fn ramp_up(a: f32, b: f32, v: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The land in true colour, painted after Age of Empires II: dry grass that blends softly into ochre sand
-/// and bare earth, lusher green by the water and under trees, a pale shore, light shallows, deep blue water.
+/// A scattered thing: the grid cell of (x, y) at `freq` cells a tile holds at most one, somewhere inside.
+/// Answers the offset from its middle on screen (right, down) in tiles, and its random number.
+fn spot(x: f32, y: f32, freq: f32, seed: u32) -> (f32, f32, f32) {
+    let cx = std.f32.floor(x * freq)
+    let cy = std.f32.floor(y * freq)
+    let h = sim.hash2(cx.to_i32(), cy.to_i32(), seed)
+    let ox = (cx + 0.3 + sim.hash2(cx.to_i32(), cy.to_i32(), seed + 1) * 0.4) / freq
+    let oy = (cy + 0.3 + sim.hash2(cx.to_i32(), cy.to_i32(), seed + 2) * 0.4) / freq
+    ((x - ox) - (y - oy), ((x - ox) + (y - oy)) * 0.5, h)
+}
+
+/// The detail of texture `id` at a place on the land, as three factors around 1. `rep` is repeats per tile.
+fn App.detail(a: App, id: i32, x: f32, y: f32, rep: f32) -> (f32, f32, f32) {
+    let c = art.sample(a.at.tex, id, x * rep, y * rep, 1)
+    ((c & 255).to_f32() / 128.0, ((c >> 8) & 255).to_f32() / 128.0, ((c >> 16) & 255).to_f32() / 128.0)
+}
+
+/// The same, but mixed from two layings of the texture, turned and shifted against each other and
+/// traded by a slow noise, so that the repeat never shows.
+fn App.detail2(a: App, id: i32, x: f32, y: f32, rep: f32, mix: f32) -> (f32, f32, f32) {
+    let (r0, g0, b0) = a.detail(id, x, y, rep)
+    if mix <= 0.02 { return (r0, g0, b0) }
+    let (r1, g1, b1) = a.detail(id, y * 0.81 + x * 0.33 + 3.7, y * 0.33 - x * 0.81 + 1.3, rep * 1.14)
+    if mix >= 0.98 { return (r1, g1, b1) }
+    (std.f32.lerp(r0, r1, mix), std.f32.lerp(g0, g1, mix), std.f32.lerp(b0, b1, mix))
+}
+
+/// The land in true colour, painted after Age of Empires II: mottled dry grass with clumps and shrubs,
+/// ochre sand with ripples and stones, interlocking edges, a foamy shore with boulders and reeds, deep blue water.
 fn App.ground_at(a: App, px: i32, py: i32) -> u32 {
     // `px, py` are screen pixels of the big bitmap, K to a logical pixel.
     let u = (px - 1280 * gfx.K).to_f32() / (16 * gfx.K).to_f32()
@@ -53,85 +80,190 @@ fn App.ground_at(a: App, px: i32, py: i32) -> u32 {
     let edge = std.f32.min(std.f32.min(x, y), std.f32.min(n - x, n - y))
     if edge < 0.0 { return 0xff000000 }
     let seed: u32 = a.w.seed & 1023
+    // Noise at five scales, from whole meadows down to single clumps.
     let a1 = sim.noise(x * 0.3, y * 0.3, seed + 1)
     let a2 = sim.noise(x * 1.3, y * 1.3, seed + 2)
     let a3 = sim.noise(x * 4.1, y * 4.1, seed + 3)
-    // One random number per pixel, one per short upright stroke (a blade), one per small clump.
+    let a4 = sim.noise(x * 10.0, y * 10.0, seed + 4)
+    let a5 = sim.noise(x * 23.0 + y * 6.0, y * 23.0 - x * 6.0, seed + 5)
     let grit = sim.hash2(px, py, seed + 31)
     let lean = (sim.hash2(px, 7, seed + 33) * 3.0).to_i32()
     let blade = sim.hash2(px, (py + lean) / 3, seed + 34)
-    let clump = sim.hash2(px / 4, py / 3, seed + 32)
+    let fine = (a4 - 0.5) * 0.6 + (a5 - 0.5) * 0.4
 
-    let wet = a.cover(x, y, sim.T_WATER) + (a3 - 0.5) * 0.16 + (a2 - 0.5) * 0.14
-    if wet > 0.5 {
-        // Pale at the edge, light blue shallows, deep blue beyond, with soft ripples.
-        let depth = ramp_up(0.5, 0.85, wet)
-        let wave = sim.noise(x * 1.7 + y * 0.7, y * 3.4 - x * 0.5, seed + 5)
-        let glint = ramp_up(0.62, 0.74, wave) * 0.10 - ramp_up(0.38, 0.26, wave) * 0.06
-        let r = std.f32.lerp(0.50, 0.14, depth) + glint
-        let g = std.f32.lerp(0.74, 0.44, depth) + glint
-        let b = std.f32.lerp(0.88, 0.80, depth) + glint * 0.6
-        let foam = ramp_up(0.545, 0.5, wet) * 0.6
-        let k = 1.0 + (grit - 0.5) * 0.05
-        return gfx.pack(std.f32.lerp(r, 0.86, foam) * k * 255.0, std.f32.lerp(g, 0.90, foam) * k * 255.0, std.f32.lerp(b, 0.88, foam) * k * 255.0)
+    let wet = a.cover(x, y, sim.T_WATER) + (a3 - 0.5) * 0.16 + (a2 - 0.5) * 0.14 + (a4 - 0.5) * 0.05
+    // Boulders stand on the banks and in the shallows, in loose groups: lit on top, cracked, dark at the foot.
+    if wet > 0.22 && wet < 0.8 {
+        for k in 0u32..2 {
+            let (sx, sy, h) = spot(x, y, 0.62 + k.to_f32() * 0.8, seed + 50 + k * 7)
+            if h < 0.5 { continue }
+            let rad = (0.24 + (h - 0.5) * 0.7) / (1.0 + k.to_f32() * 0.9)
+            // Lumpy outline.
+            let lump = rad * (0.8 + (a3 - 0.5) * 0.5 + (a4 - 0.5) * 0.25)
+            // Taller than wide on the screen: the stone stands up from its foot.
+            let d = std.f32.sqrt(sx * sx * 0.6 + (sy + rad * 0.35) * (sy + rad * 0.35) * 1.1) / lump
+            if d < 1.0 {
+                let crack = std.f32.abs(sim.noise(x * 7.0 + 3.0, y * 7.0, seed + 55) - 0.5)
+                let lit = 0.6 - sx / rad * 0.12 - (sy + rad * 0.35) / rad * 0.36 + (a4 - 0.5) * 0.4 + (a5 - 0.5) * 0.25 + (grit - 0.5) * 0.06
+                let s = std.f32.clamp(lit, 0.2, 1.0) * (if crack < 0.035 { 0.55 } else { 1.0 }) * (if d > 0.82 && sy > 0.0 { 0.6 } else { 1.0 })
+                if a.at.tex.len() > 0 {
+                    let (tr, tg, tb) = a.detail(7, x, y, 0.7)
+                    return gfx.pack(s * tr * 232.0, s * tg * 216.0, s * tb * 192.0)
+                }
+                return gfx.pack(s * 236.0, s * 222.0, s * 200.0)
+            }
+        }
     }
-    let patch = sim.noise(x * 0.11 + 9.0, y * 0.11, seed + 6) * 0.75 + a2 * 0.25
+    if wet > 0.5 {
+        // Pale and foamy at the edge, light shallows, deep blue beyond, with painted streaks of light.
+        let depth = ramp_up(0.52, 0.8, wet)
+        let streak = sim.noise(x * 1.7 + y * 0.7, y * 3.4 - x * 0.5, seed + 6)
+        let light = ramp_up(0.6, 0.78, streak) * 0.07 - ramp_up(0.4, 0.2, streak) * 0.04 + (a4 - 0.5) * 0.035 + (a5 - 0.5) * 0.03
+        let r = std.f32.lerp(0.50, 0.13, depth) + light
+        let g = std.f32.lerp(0.76, 0.46, depth) + light
+        let b = std.f32.lerp(0.90, 0.84, depth) + light * 0.5
+        let foam = std.f32.clamp(ramp_up(0.57, 0.5, wet) * 0.75 + (if wet < 0.6 && a5 > 0.62 { 0.25 } else { 0.0 }), 0.0, 1.0)
+        // A dark rim where a boulder meets the water.
+        let k = 1.0 + (grit - 0.5) * 0.05
+        return gfx.pack(std.f32.lerp(r, 0.88, foam) * k * 255.0, std.f32.lerp(g, 0.92, foam) * k * 255.0, std.f32.lerp(b, 0.9, foam) * k * 255.0)
+    }
+    let patch = sim.noise(x * 0.11 + 9.0, y * 0.11, seed + 7) * 0.75 + a2 * 0.25
     let wood = ramp_up(0.15, 0.75, a.cover(x, y, sim.T_TREE) + (a3 - 0.5) * 0.3)
     let shore = ramp_up(0.08, 0.5, wet)
-    // Grass: dry yellow-green on the open land, darker and lusher in hollows, by the water and under trees.
+    // Reeds and tall grass at the water's edge: clumps of thin blades, pale at the tips.
+    if wet > 0.3 {
+        let fx = px.to_f32() * 0.5
+        let fy = py.to_f32() * 0.5
+        for k in 0i32..4 {
+            let cx = std.f32.floor(x * 2.4).to_i32() + k
+            let cy = std.f32.floor(y * 2.4).to_i32() + k
+            let h = sim.hash2(cx, cy, seed + 70)
+            if h < 0.45 { continue }
+            // Where this clump stands on the screen.
+            let tx = (cx.to_f32() + 0.5) / 2.4
+            let ty = (cy.to_f32() + 0.5) / 2.4
+            if a.cover(tx, ty, sim.T_WATER) < 0.25 || a.cover(tx, ty, sim.T_WATER) > 0.62 { continue }
+            let bx = (tx - ty) * 16.0 + 1280.0
+            let by = (tx + ty) * 8.0
+            for i in 0i32..6 {
+                let hh = 7.0 + sim.hash2(cx * 7 + i, cy, seed + 71) * 13.0
+                let up = by + sim.hash2(cx, cy * 7 + i, seed + 72) * 4.0 - fy
+                if up < 0.0 || up > hh { continue }
+                let root = bx + (sim.hash2(cx * 5 + i, cy * 3, seed + 73) - 0.5) * 12.0
+                let sway = (sim.hash2(cx * 3 + i, cy * 5, seed + 74) - 0.5) * 0.5
+                if std.f32.abs(fx - root - sway * up) < 0.55 {
+                    let tip = up / hh
+                    return gfx.pack(std.f32.lerp(70.0, 196.0, tip), std.f32.lerp(96.0, 180.0, tip), std.f32.lerp(40.0, 96.0, tip))
+                }
+            }
+        }
+    }
+    // Grass: dry yellow-green on the open land, darker and lusher in hollows, by the water and under trees,
+    // and mottled at every scale so that no two hand's breadths are the same green.
     let dry_at: f32 = match a.w.map { 0 => 0.4, 1 => 0.5, _ => 0.62 }
-    let lush = std.f32.clamp(ramp_up(dry_at + 0.1, dry_at - 0.2, patch) * 0.8 + shore * 0.7 + wood * 0.9, 0.0, 1.0)
-    let r = std.f32.lerp(0.60, 0.33, lush)
-    let g = std.f32.lerp(0.63, 0.47, lush)
-    let b = std.f32.lerp(0.31, 0.19, lush)
-    // Ochre sand in wide soft fields on the driest ground, and as a beach.
-    let sand = std.f32.clamp(ramp_up(dry_at + 0.2, dry_at + 0.42, patch + (a3 - 0.5) * 0.12) * (1.0 - wood) + ramp_up(0.3, 0.47, wet), 0.0, 1.0)
-    r = std.f32.lerp(r, 0.82, sand)
-    g = std.f32.lerp(g, 0.69, sand)
-    b = std.f32.lerp(b, 0.44, sand)
+    let mottle = (a3 - 0.5) * 0.7 + (a4 - 0.5) * 0.55 + (a5 - 0.5) * 0.4
+    let lush = std.f32.clamp(ramp_up(dry_at + 0.1, dry_at - 0.2, patch) * 0.75 + shore * 0.7 + wood * 0.9 + mottle * 0.55, 0.0, 1.0)
+    let r = std.f32.lerp(0.62, 0.27, lush)
+    let g = std.f32.lerp(0.62, 0.42, lush)
+    let b = std.f32.lerp(0.30, 0.15, lush)
+    // Ochre sand on the driest ground and as a beach. Its edge interlocks with the grass: islands of one in the other.
+    let sandy = ramp_up(dry_at + 0.2, dry_at + 0.4, patch) * (1.0 - wood) + ramp_up(0.28, 0.45, wet)
+    let sand = ramp_up(0.42, 0.58, sandy + (a3 - 0.5) * 0.5 + fine * 0.55)
     // Bare earth under rock and crystal and along a few trodden paths.
     let stone = a.cover(x, y, sim.T_ROCK) + a.cover(x, y, sim.T_CRYSTAL)
     let path = std.f32.abs(sim.noise(x * 0.21 + 3.0, y * 0.21, seed + 8) - 0.5)
-    let trodden: f32 = if patch > dry_at { (1.0 - ramp_up(0.004, 0.03, path)) * 0.6 } else { 0.0 }
-    let bare = std.f32.clamp(std.f32.max(ramp_up(0.1, 0.55, stone + (a2 - 0.5) * 0.3), trodden) + (a3 - 0.5) * 0.25, 0.0, 1.0)
-    r = std.f32.lerp(r, 0.64, bare)
-    g = std.f32.lerp(g, 0.49, bare)
-    b = std.f32.lerp(b, 0.32, bare)
+    let trodden: f32 = if patch > dry_at { (1.0 - ramp_up(0.004, 0.03, path)) * 0.7 } else { 0.0 }
+    let bare = ramp_up(0.4, 0.58, std.f32.max(ramp_up(0.1, 0.55, stone + (a2 - 0.5) * 0.3), trodden) + (a3 - 0.5) * 0.3 + fine * 0.5)
+    // Sand and earth: grain, wind ripples, darker damp streaks.
+    let ripple = std.f32.sin((x * 1.1 + y * 0.5 + a2 * 2.4) * 13.0) * 0.035
+    let damp = ramp_up(0.55, 0.3, a3) * 0.12
+    let sr = 0.84 + ripple - damp + fine * 0.10
+    r = std.f32.lerp(r, sr, sand)
+    g = std.f32.lerp(g, sr * 0.83, sand)
+    b = std.f32.lerp(b, sr * 0.55, sand)
+    let er = 0.63 + fine * 0.12 - damp * 0.5
+    r = std.f32.lerp(r, er, bare)
+    g = std.f32.lerp(g, er * 0.77, bare)
+    b = std.f32.lerp(b, er * 0.5, bare)
     // Deep shade and leaf litter under the trees.
-    r = std.f32.lerp(r, 0.20, wood * 0.75)
-    g = std.f32.lerp(g, 0.27, wood * 0.75)
-    b = std.f32.lerp(b, 0.12, wood * 0.75)
-    // Gentle relief, a fine grain, and blades where grass grows.
+    let litter = 0.2 + fine * 0.07
+    r = std.f32.lerp(r, litter, wood * 0.75)
+    g = std.f32.lerp(g, litter * 1.3, wood * 0.75)
+    b = std.f32.lerp(b, litter * 0.6, wood * 0.75)
     let hb = sim.noise(x * 0.3 - 0.12, y * 0.3 + 0.05, seed + 1)
     let grassy = (1.0 - sand) * (1.0 - bare)
-    let stroke: f32 = if blade > 0.82 { 0.07 } else if blade < 0.2 { -0.07 } else { 0.0 }
-    let k = 1.0 + (a1 - 0.5) * 0.14 + (a1 - hb) * 1.1 + (a2 - 0.5) * 0.08 + (grit - 0.5) * (0.07 + 0.05 * (1.0 - grassy)) + stroke * (0.4 + 0.6 * grassy)
-    // Tufts in the grass, pebbles on sand and earth, flowers in small clusters.
-    if clump > 0.93 && grassy > 0.5 { k += if py % 3 == 0 { 0.10 } else { -0.08 } }
-    if clump < 0.035 && grassy < 0.6 { let s = 0.55 + grit * 0.3; return gfx.pack(s * 235.0 * (0.8 + clump * 6.0), s * 225.0 * (0.8 + clump * 6.0), s * 205.0 * (0.8 + clump * 6.0)) }
-    let bed = sim.hash2((x * 0.7).to_i32(), (y * 0.7).to_i32(), seed + 40)
-    if bed > 0.84 && grassy > 0.7 && wood < 0.2 && grit > 0.988 {
-        return if bed > 0.94 { gfx.pack(245.0, 240.0, 225.0) } else if bed > 0.89 { gfx.pack(240.0, 200.0, 70.0) } else { gfx.pack(200.0, 120.0, 190.0) }
-    }
-    // Boulders on the banks: lit from the upper left, dark at the foot.
-    if wet > 0.26 {
-        let cx = std.f32.floor(x * 1.6)
-        let cy = std.f32.floor(y * 1.6)
-        let h = sim.hash2(cx.to_i32(), cy.to_i32(), seed + 50)
-        if h > 0.72 {
-            let ox = (cx + 0.3 + sim.hash2(cx.to_i32(), cy.to_i32(), seed + 51) * 0.4) / 1.6
-            let oy = (cy + 0.3 + sim.hash2(cx.to_i32(), cy.to_i32(), seed + 52) * 0.4) / 1.6
-            // Screen-space offsets make the stone stand up instead of lying flat.
-            let sx = (x - ox) - (y - oy)
-            let sy = ((x - ox) + (y - oy)) * 2.0
-            let rad = 0.1 + (h - 0.72) * 0.5
-            let d = std.f32.sqrt(sx * sx + sy * sy) / rad
-            if d < 1.0 {
-                let lit = 0.62 - sx / rad * 0.14 - sy / rad * 0.26 + (clump - 0.5) * 0.14 + (grit - 0.5) * 0.06
-                return gfx.pack(lit * 250.0, lit * 240.0, lit * 222.0)
-            }
-            if d < 1.25 && sy > 0.0 { k *= 0.72 }
+    let stroke: f32 = if blade > 0.8 { 0.08 } else if blade < 0.22 { -0.08 } else { 0.0 }
+    let k = 1.0 + (a1 - 0.5) * 0.14 + (a1 - hb) * 1.1 + mottle * 0.16 * grassy + (grit - 0.5) * (0.07 + 0.06 * (1.0 - grassy)) + stroke * (0.3 + 0.7 * grassy)
+    if a.at.tex.len() > 0 {
+        // Photographed ground: each material brings its own surface, weighted by how much of it lies here.
+        let swap = ramp_up(0.42, 0.58, sim.noise(x * 0.37 + 5.0, y * 0.37, seed + 9))
+        let wl = wood * 0.75
+        let ws = sand * (1.0 - wl)
+        let wb = bare * (1.0 - sand) * (1.0 - wl)
+        let wg = std.f32.max(1.0 - wl - ws - wb, 0.0)
+        let tr: f32 = 0.0
+        let tg: f32 = 0.0
+        let tb: f32 = 0.0
+        if wg > 0.02 {
+            // Lush meadow, mossy hollows and withered grass trade places.
+            let kind = if lush > 0.62 { 1 } else if lush < 0.3 { 2 } else { 0 }
+            let (r1, g1, b1) = a.detail2(kind, x, y, 0.3, swap)
+            tr += r1 * wg
+            tg += g1 * wg
+            tb += b1 * wg
         }
+        if ws > 0.02 { let (r1, g1, b1) = a.detail2(if a2 > 0.55 { 4 } else { 3 }, x, y, 0.36, swap); tr += r1 * ws; tg += g1 * ws; tb += b1 * ws }
+        if wb > 0.02 { let (r1, g1, b1) = a.detail2(5, x, y, 0.33, swap); tr += r1 * wb; tg += g1 * wb; tb += b1 * wb }
+        if wl > 0.02 { let (r1, g1, b1) = a.detail(6, x, y, 0.4); tr += r1 * wl; tg += g1 * wl; tb += b1 * wl }
+        let total = std.f32.max(wg + ws + wb + wl, 0.01)
+        // Stronger than photographed: the land is seen small.
+        r *= std.f32.clamp(1.0 + (tr / total - 1.0) * 1.5, 0.3, 1.9)
+        g *= std.f32.clamp(1.0 + (tg / total - 1.0) * 1.5, 0.3, 1.9)
+        b *= std.f32.clamp(1.0 + (tb / total - 1.0) * 1.5, 0.3, 1.9)
+        k = 1.0 + (k - 1.0) * 0.55
+    }
+    // Small stones on sand and earth: a lit top, a dark side, a little shadow.
+    if grassy < 0.75 {
+        let (sx, sy, h) = spot(x, y, 4.5, seed + 80)
+        if h > 0.62 {
+            let rad = 0.02 + (h - 0.62) * 0.11
+            let d = std.f32.sqrt(sx * sx * 0.6 + sy * sy * 2.4) / rad
+            if d < 1.0 { let s = 0.62 - sx / rad * 0.1 - sy / rad * 0.4 + (a5 - 0.5) * 0.2; return gfx.pack(s * 240.0, s * 228.0, s * 208.0) }
+            if d < 1.5 && sy + sx * 0.3 > 0.0 { k *= 0.78 }
+        }
+    }
+    // Clumps of grass and low plants: a dark heart, lit blades on top, melting into the meadow at the rim.
+    let (cx, cy, ch) = spot(x, y, 2.6, seed + 84)
+    if ch > 0.6 + (1.0 - grassy) * 0.34 && wood < 0.5 {
+        let rad = 0.05 + (ch - 0.6) * 0.16
+        let d = std.f32.sqrt(cx * cx * 0.7 + cy * cy * 2.0) / (rad * (0.7 + a5 * 0.6))
+        if d < 1.0 {
+            let top = std.f32.clamp(0.5 - cy / rad * 0.9, 0.0, 1.0)
+            let s = 0.6 + top * 0.5 + (blade - 0.5) * 0.3
+            let m = ramp_up(1.0, 0.55, d)
+            let pale = ch > 0.9
+            r = std.f32.lerp(r, s * (if pale { 0.56 } else { 0.30 }), m)
+            g = std.f32.lerp(g, s * (if pale { 0.60 } else { 0.45 }), m)
+            b = std.f32.lerp(b, s * 0.19, m)
+        } else if d < 1.4 && cy > 0.0 { k *= 0.86 }
+    }
+    // Shrubs: bigger, rarer, made of many leaves, with a shadow to the right.
+    let (bx, by, bh) = spot(x, y, 0.75, seed + 88)
+    if bh > 0.74 && grassy > 0.35 && wood < 0.3 && stone < 0.05 {
+        let rad = 0.14 + (bh - 0.74) * 0.5
+        let d = std.f32.sqrt(bx * bx * 0.6 + by * by * 2.2) / (rad * (0.7 + a4 * 0.6))
+        if d < 1.0 {
+            let leaf = sim.hash2(px / 3, py / 2, seed + 89)
+            let top = std.f32.clamp(0.55 - by / rad * 0.8 - bx / rad * 0.2, 0.0, 1.0)
+            let s = 0.3 + top * 0.65 + (leaf - 0.5) * 0.5 + (a5 - 0.5) * 0.3
+            return gfx.pack(std.f32.clamp(s, 0.12, 1.1) * 84.0, std.f32.clamp(s, 0.12, 1.1) * 134.0, std.f32.clamp(s, 0.12, 1.1) * 52.0)
+        }
+        if d < 1.5 && by + bx * 0.5 > 0.0 { k *= 0.72 }
+    }
+    // Flowers in small clusters.
+    let bed = sim.hash2((x * 0.7).to_i32(), (y * 0.7).to_i32(), seed + 40)
+    if bed > 0.84 && grassy > 0.7 && wood < 0.2 && grit > 0.986 {
+        return if bed > 0.94 { gfx.pack(245.0, 240.0, 225.0) } else if bed > 0.89 { gfx.pack(240.0, 200.0, 70.0) } else { gfx.pack(200.0, 120.0, 190.0) }
     }
     // The rim of the map fades out.
     if edge < 1.0 { k *= 0.35 + 0.65 * edge }
@@ -166,74 +298,141 @@ fn App.stain(mut a: App, x: f32, y: f32, r: f32, ramp: i32, shade: i32) {
     }
 }
 
-/// Lays paving around a building's footprint: flagstones for great buildings, cobbles for workshops,
-/// trodden earth for the rest. The edge is soft and frayed.
+/// Lays paving around a building's footprint, stone by stone: irregular flags of many sizes and tones with
+/// dark gaps, sand in the joints, worn patches, and a broken edge that gives way to dirt.
+/// `kind` 2 is large flagstone, 1 cobble, 0 trodden earth.
 fn App.pave(mut a: App, x: f32, y: f32, size: i32, kind: i32) {
     let k = gfx.K
     let gw = GW * k
     let half = size.to_f32() * 0.5
-    let reach = half + 1.5
+    let reach = half + 1.7
     let cx = ((x - y) * 16.0 * k.to_f32()).to_i32() + 1280 * k
     let cy = ((x + y) * 8.0 * k.to_f32()).to_i32()
     let rx = (reach * 32.0 * k.to_f32()).to_i32()
     let ry = rx / 2
     let seed: u32 = a.w.seed & 1023
-    // Size of one stone in tiles; 0 means earth.
-    let cell: f32 = match kind { 2 => 0.36, 1 => 0.2, _ => 0.0 }
+    let cell: f32 = if kind == 2 { 0.2 } else { 0.13 }
     for j in -ry..=ry {
         for i in -rx..=rx {
             let px = cx + i
             let py = cy + j
             if px < 0 || py < 0 || px >= gw || py >= GH * k { continue }
+            let at = (py * gw + px).to_u64()
+            let old = a.ground[at]
+            if (old >> 16) & 255 > (old & 255) + 60 { continue }
             let u = (px - 1280 * k).to_f32() / (16 * k).to_f32()
             let v = py.to_f32() / (8 * k).to_f32()
             let tx = (u + v) * 0.5
             let ty = (v - u) * 0.5
-            // Distance beyond the footprint, frayed by noise.
-            let out = std.f32.max(std.f32.abs(tx - x), std.f32.abs(ty - y)) - half
-            let fray = sim.noise(tx * 2.3, ty * 2.3, seed + 60) * 0.9 + sim.noise(tx * 7.0, ty * 7.0, seed + 61) * 0.35
-            let m = ramp_up(0.35 + fray, -0.1 + fray * 0.6, out)
-            if m <= 0.01 { continue }
-            let at = (py * gw + px).to_u64()
-            let old = a.ground[at]
-            if (old >> 16) & 255 > (old & 255) + 60 { continue }
             let grit = sim.hash2(px, py, seed + 31)
-            let ink: u32 = 0
-            if cell > 0.0 {
-                // Stones in staggered rows, each with its own tint, with dark joints and worn patches of earth.
-                let row = std.f32.floor(ty / cell)
-                let col = std.f32.floor(tx / cell + (if row.to_i32() % 2 == 0 { 0.0 } else { 0.5 }))
-                let fx = tx / cell + (if row.to_i32() % 2 == 0 { 0.0 } else { 0.5 }) - col
-                let fy = ty / cell - row
-                let h = sim.hash2(col.to_i32(), row.to_i32(), seed + 62)
-                let worn = sim.noise(tx * 1.1, ty * 1.1, seed + 63)
-                if worn > 0.66 { m *= 0.45 }
-                let joint = fx < 0.09 || fy < 0.1
-                let s = (if joint { 0.50 } else { 0.72 + h * 0.2 }) + (grit - 0.5) * 0.06
-                ink = gfx.pack(s * (238.0 + h * 14.0), s * 224.0, s * (196.0 - h * 14.0))
-            } else {
-                let s = 0.94 + (grit - 0.5) * 0.12
-                ink = gfx.pack(s * 176.0, s * 138.0, s * 92.0)
-                m *= 0.8
+            let fine = sim.noise(tx * 9.0, ty * 9.0, seed + 61)
+            // Trodden, sandy dirt reaches furthest; the stones lie on it.
+            let out = std.f32.max(std.f32.abs(tx - x), std.f32.abs(ty - y)) - half
+            let fray = sim.noise(tx * 1.7, ty * 1.7, seed + 60) * 1.0 + fine * 0.4
+            let dirt = ramp_up(0.5 + fray, 0.0 + fray * 0.5, out)
+            if dirt <= 0.01 { continue }
+            let ds = 0.92 + (fine - 0.5) * 0.22 + (grit - 0.5) * 0.1
+            let word = gfx.over(old, gfx.pack(ds * 222.0, ds * 172.0, ds * 106.0), (dirt * 225.0).to_u32())
+            if kind > 0 && a.at.tex.len() > 0 {
+                // Photographed flags or cobbles. Toward the edge the joints go first, then whole stones.
+                let c = art.sample(a.at.tex, if kind == 2 { 8 } else { 9 }, tx * (if kind == 2 { 0.42 } else { 0.3 }), ty * (if kind == 2 { 0.42 } else { 0.3 }), 1)
+                let lr = (c & 255).to_f32() / 128.0
+                let lg = ((c >> 8) & 255).to_f32() / 128.0
+                let lb = ((c >> 16) & 255).to_f32() / 128.0
+                let keep = sim.noise(tx * 1.3 + 5.0, ty * 1.3, seed + 64) * 1.1 + sim.noise(tx * 4.0, ty * 4.0, seed + 65) * 0.5
+                let worn = sim.noise(tx * 0.9, ty * 0.9 + 9.0, seed + 66)
+                // Judged on a blurred copy, so whole stones stay or go.
+                let soft = ((art.sample(a.at.tex, if kind == 2 { 8 } else { 9 }, tx * (if kind == 2 { 0.42 } else { 0.3 }), ty * (if kind == 2 { 0.42 } else { 0.3 }), 3) >> 8) & 255).to_f32() / 128.0
+                if out < 0.3 + keep * 1.0 - (1.0 - soft) * 1.6 && worn < 0.78 {
+                    let s = 0.86 + (grit - 0.5) * 0.05
+                    a.ground[at] = gfx.pack(s * std.f32.clamp(1.0 + (lr - 1.0) * 1.7, 0.22, 1.3) * 226.0, s * std.f32.clamp(1.0 + (lg - 1.0) * 1.7, 0.22, 1.3) * 204.0, s * std.f32.clamp(1.0 + (lb - 1.0) * 1.7, 0.22, 1.3) * 168.0)
+                    continue
+                }
+            } else if kind > 0 {
+                // The nearest and second nearest stone middle on a jittered grid give the stone and its joint.
+                // Slabs are about twice as long as wide and lie in rough courses.
+                let gx = tx / (cell * 1.8)
+                let gy = ty / cell
+                let ix = std.f32.floor(gx).to_i32()
+                let iy = std.f32.floor(gy).to_i32()
+                let best: f32 = 9.0
+                let next: f32 = 9.0
+                let id: f32 = 0.0
+                let mx: f32 = 0.0
+                let my: f32 = 0.0
+                for q in -1i32..=1 {
+                    for p in -1i32..=1 {
+                        let hx = sim.hash2(ix + p, iy + q, seed + 62)
+                        let hy = sim.hash2(ix + p, iy + q, seed + 63)
+                        let sx = (ix + p).to_f32() + 0.3 + hx * 0.4 - gx
+                        let sy = (iy + q).to_f32() + 0.38 + hy * 0.24 - gy
+                        // Stones are longer one way than the other.
+                        let d = std.f32.max(std.f32.abs(sx) * (0.8 + hy * 0.5), std.f32.abs(sy) * (0.8 + hx * 0.5))
+                        if d < best { next = best; best = d; id = hx * 0.6 + hy * 0.4; mx = (ix + p).to_f32() * cell * 1.8; my = (iy + q).to_f32() * cell } else if d < next { next = d }
+                    }
+                }
+                // A stone is there or not as a whole, so the edge of the paving is a line of broken flags.
+                let so = std.f32.max(std.f32.abs(mx - x), std.f32.abs(my - y)) - half
+                let keep = sim.noise(mx * 1.3 + 5.0, my * 1.3, seed + 64) * 1.1 + id * 0.5
+                if so < 0.25 + keep * 0.9 && sim.noise(mx * 0.9, my * 0.9 + 9.0, seed + 65) < 0.7 + id * 0.2 {
+                    let joint = next - best
+                    let s = if joint < 0.05 { 0.36 } else { (0.6 + id * 0.44 + (fine - 0.5) * 0.3 + (grit - 0.5) * 0.08) * (if joint < 0.1 { 0.84 } else { 1.0 }) }
+                    // A lit upper edge on each stone.
+                    let warm = sim.hash2((mx * 91.0).to_i32(), (my * 91.0).to_i32(), seed + 66)
+                    a.ground[at] = gfx.pack(s * (232.0 + warm * 20.0), s * 216.0, s * (190.0 - warm * 22.0))
+                    continue
+                }
             }
-            a.ground[at] = gfx.over(old, ink, (m * 235.0).to_u32())
+            a.ground[at] = word
         }
     }
 }
 
-/// Paves under buildings as they are finished, a few per frame.
+/// Paints the land under a lost building afresh and strews rubble over it.
+fn App.unpave(mut a: App, x: f32, y: f32, size: i32) {
+    let k = gfx.K
+    let gw = GW * k
+    let reach = size.to_f32() * 0.5 + 2.6
+    let cx = ((x - y) * 16.0 * k.to_f32()).to_i32() + 1280 * k
+    let cy = ((x + y) * 8.0 * k.to_f32()).to_i32()
+    let rx = (reach * 32.0 * k.to_f32()).to_i32()
+    let ry = rx / 2
+    for j in -ry..=ry {
+        for i in -rx..=rx {
+            let px = cx + i
+            let py = cy + j
+            if px < 0 || py < 0 || px >= gw || py >= GH * k { continue }
+            a.ground[(py * gw + px).to_u64()] = a.ground_at(px, py)
+        }
+    }
+    for _ in 0i32..size * 3 { a.stain(x + (a.rnd() - 0.5) * size.to_f32(), y + (a.rnd() - 0.5) * size.to_f32(), 0.5 + a.rnd() * 0.5, if a.rnd() < 0.5 { gfx.R_STONE } else { gfx.R_EARTH }, 2) }
+}
+
+/// Paves under buildings as they are finished and clears up after those that fell, a few per frame.
 fn App.pave_new(mut a: App) {
     let done: i32 = 0
+    for i in 0..a.paved.len() {
+        if a.paved[i] == 0 { continue }
+        let gone = i >= a.w.ents.len() || !a.w.ents[i].live || a.w.ents[i].uid != a.paved[i]
+        if !gone { continue }
+        let (x, y, size) = a.paved_at[i]
+        a.paved[i] = 0
+        a.unpave(x, y, size)
+        // Neighbours may have lost some of their paving with it.
+        for j in 0..a.paved.len() { if a.paved[j] != 0 { let (ox, oy, os) = a.paved_at[j]; if sim.dist(ox, oy, x, y) < (size + os).to_f32() * 0.5 + 4.5 { a.paved[j] = 0 } } }
+        return
+    }
     for i in 0..a.w.ents.len() {
         let e = a.w.ents[i]
         if !e.live || !e.done || !rules.is_building(e.kind) || rules.is_wall(e.kind) { continue }
         let role = rules.building_role(e.kind)
-        if role == rules.B_FARM { continue }
-        while a.paved.len() <= i { a.paved.push(0) }
+        if role == rules.B_FARM || role == rules.B_TOWER { continue }
+        while a.paved.len() <= i { a.paved.push(0); a.paved_at.push((0.0f32, 0.0f32, 0i32)) }
         if a.paved[i] == e.uid || !a.shows(e) { continue }
         a.paved[i] = e.uid
-        let kind: i32 = match role { 0 | 14 | 15 => 2, 6 | 7 | 8 | 9 | 10 => 1, _ => 0 }
-        if role != rules.B_TOWER { a.pave(e.x, e.y, rules.def(e.kind).size, kind) }
+        let size = rules.def(e.kind).size
+        a.paved_at[i] = (e.x, e.y, size)
+        a.pave(e.x, e.y, size, match role { 0 | 14 | 15 => 2, 6 | 7 | 8 | 9 | 10 => 1, _ => 0 })
         done += 1
         if done >= 2 { return }
     }

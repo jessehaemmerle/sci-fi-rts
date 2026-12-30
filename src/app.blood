@@ -63,6 +63,10 @@ pub struct App {
     ground: Vec<u32>
     /// Per entity slot, the uid of the building that has been given its paving.
     paved: Vec<u32>
+    /// The painted menu backdrop, one word per logical pixel; empty until first shown.
+    backdrop: Vec<u32>
+    /// Where that paving lies: centre and size of the building.
+    paved_at: Vec<(f32, f32, i32)>
     ground_row: i32
     /// Eased darkness per tile: 0 in view, 32 remembered, 112 unknown.
     fog: Vec<i32>
@@ -143,7 +147,7 @@ pub struct App {
 pub fn App.new(seed: u32) -> App {
     App {
         fb: gfx.Fb.new(), at: art.Atlas.new(), spr: Vec.filled<i32>((rules.KINDS * DIRS * 3).to_u64(), -1i32), job: 0
-        screen: S_LOAD, paused: false, over: false, w: sim.World.new(1, 0, [0, 1], 0, false), ground: [], paved: [], ground_row: 0
+        screen: S_LOAD, paused: false, over: false, w: sim.World.new(1, 0, [0, 1], 0, false), ground: [], paved: [], paved_at: [], backdrop: [], ground_row: 0
         fog: Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32), acc: 0.0, t: 0.0, dt: 0.0
         mx: 320, my: 180, held: false, click: false, shift: false, ctrl: false, pan: false, touch: false, away: true, slide: false, armed: false, muted: false, arrows: [false, false, false, false]
         drag: false, drag_x: 0, drag_y: 0, walling: false, wall_x: 0, wall_y: 0, raze: 0, raze_at: 0.0, menu: 0, last_click: -9.0, last_pick: 0, last_digit: -1, last_digit_at: -9.0, hint: -1
@@ -197,6 +201,7 @@ fn App.begin(mut a: App) {
     a.fog = Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32)
     a.ground = Vec.filled<u32>((GW * GH * gfx.K * gfx.K).to_u64(), 0xff000000u32)
     a.paved.clear()
+    a.paved_at.clear()
     a.ground_row = 0
     a.acc = 0.0
     a.sel.clear()

@@ -15,7 +15,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 // The staged build adds one export that places troops, so the battle does not take a quarter of an hour.
 execFileSync("dev/build.sh", ["demo"], { cwd: root });
 const page0 = readFileSync(join(root, "web/index.html"), "utf8");
-writeFileSync(join(root, "target/demo.html"), page0.replace("%WASM%", () => readFileSync(join(root, "target/demo.wasm")).toString("base64")));
+writeFileSync(join(root, "target/demo.html"), page0.replace("%WASM%", () => readFileSync(join(root, "target/demo.wasm")).toString("base64"))
+  .replace("%TEXTURES%", () => readFileSync(join(root, "assets/textures.bin")).toString("base64")));
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 const errors = [];

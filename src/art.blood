@@ -228,9 +228,97 @@ const LZ: f32 = 0.855
 pub struct Atlas {
     pub px: Vec<u32>
     pub sprites: Vec<gfx.Sprite>
+    /// Photographic textures, TEX words each: 256x256 and three halvings. Each channel holds the texel
+    /// relative to the texture's mean colour, 128 for the mean. Empty until the page hands them in.
+    pub tex: Vec<u32>
 }
 
-pub fn Atlas.new() -> Atlas { Atlas { px: [], sprites: [] } }
+pub fn Atlas.new() -> Atlas { Atlas { px: [], sprites: [], tex: [] } }
+
+/// Words per texture: 256x256, 128x128, 64x64, 32x32.
+pub const TEX: u64 = 87040
+
+/// Takes the packed textures: "ICTX", a count, then per texture a palette of 256 colours and 256x256 indices.
+pub fn Atlas.textures(mut a: Atlas, data: [u8]) -> bool {
+    if data.len() < 5 || data[0] != 73 || data[1] != 67 || data[2] != 84 || data[3] != 88 { return false }
+    let n = data[4].to_u64()
+    if data.len() < 5 + n * 66304 { return false }
+    a.tex = Vec.filled<u32>(n * TEX, 0u32)
+    for t in 0..n {
+        let from = 5 + t * 66304
+        let base = t * TEX
+        // The mean colour.
+        let sr: f32 = 0.0
+        let sg: f32 = 0.0
+        let sb: f32 = 0.0
+        for i in 0u64..65536 {
+            let c = from + data[from + 768 + i].to_u64() * 3
+            sr += data[c].to_f32()
+            sg += data[c + 1].to_f32()
+            sb += data[c + 2].to_f32()
+        }
+        let kr = 128.0 * 65536.0 / std.f32.max(sr, 1.0)
+        let kg = 128.0 * 65536.0 / std.f32.max(sg, 1.0)
+        let kb = 128.0 * 65536.0 / std.f32.max(sb, 1.0)
+        for i in 0u64..65536 {
+            let c = from + data[from + 768 + i].to_u64() * 3
+            a.tex[base + i] = gfx.pack(data[c].to_f32() * kr, data[c + 1].to_f32() * kg, data[c + 2].to_f32() * kb)
+        }
+        // Halvings, each the mean of four.
+        let src = base
+        let size: u64 = 256
+        for _ in 0i32..3 {
+            let dst = src + size * size
+            let half = size / 2
+            for y in 0..half {
+                for x in 0..half {
+                    let p = src + y * 2 * size + x * 2
+                    let c0 = a.tex[p]
+                    let c1 = a.tex[p + 1]
+                    let c2 = a.tex[p + size]
+                    let c3 = a.tex[p + size + 1]
+                    let r = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255) + 2) / 4
+                    let g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255) + 2) / 4
+                    let b = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255) + 2) / 4
+                    a.tex[dst + y * half + x] = 0xff000000 | (b << 16) | (g << 8) | r
+                }
+            }
+            src = dst
+            size = half
+        }
+    }
+    true
+}
+
+/// One texel of texture `id` at (u, v) in repeats, from halving `lod`. Channels are relative to the mean, 128 = 1.
+pub fn sample(tex: [u32], id: i32, u: f32, v: f32, lod: i32) -> u32 {
+    let size: i32 = 256 >> lod
+    let off: u64 = match lod { 0 => 0, 1 => 65536, 2 => 81920, _ => 86016 }
+    let x = std.f32.floor(u * size.to_f32()).to_i32() & (size - 1)
+    let y = std.f32.floor(v * size.to_f32()).to_i32() & (size - 1)
+    tex[id.to_u64() * TEX + off + (y * size + x).to_u64()]
+}
+
+/// Which texture a material wears on a building: (texture, repeats per tile, halving, strength), or texture -1.
+fn skin(mat: i32, flat: bool) -> (i32, f32, i32, f32) {
+    match mat {
+        20 => (11, 0.33, 2, 0.9),
+        24 => (10, 0.62, 2, 1.1),
+        4 => (12, 0.4, 2, 1.5),
+        8 => (13, 0.6, 2, 1.25),
+        6 => (14, 1.0, 3, 1.3),
+        25 => (15, 0.6, 2, 1.4),
+        2 | 3 | 17 => (16, 0.45, 2, 0.9),
+        12 => (19, 1.2, 3, 1.3),
+        11 => (5, 0.5, 2, 1.6),
+        21 => (3, 0.5, 2, 1.4),
+        9 => (0, 0.5, 2, 1.3),
+        10 => if flat { (2, 0.5, 2, 1.3) } else { (18, 0.6, 2, 1.4) },
+        14 | 31 => (0, 0.9, 2, 1.0),
+        1 => (17, 1.0, 2, 1.5),
+        _ => (-1, 1.0, 0, 0.0),
+    }
+}
 
 /// Sprite pixels per model pixel: models are described at 16 pixels a tile and drawn twice as fine.
 const Q: i32 = 2
@@ -239,6 +327,7 @@ const PIXEL: f32 = 0.03
 
 /// Renders `m` turned by `angle` and appends it cropped. Returns its sprite number.
 pub fn Atlas.render(mut a: Atlas, m: Model, angle: f32) -> i32 {
+    let tex = std.mem.take(mut a.tex)
     let w = m.half * 2 * Q + 1
     let h = (m.up + m.down) * Q + 1
     let n = (w * h).to_u64()
@@ -297,11 +386,12 @@ pub fn Atlas.render(mut a: Atlas, m: Model, angle: f32) -> i32 {
             let tt = if hit { t } else { near_t }
             let wx = gx + 0.6124 * tt
             let wy = gy + 0.6124 * tt
-            let c = m.shade(wx * ca + wy * sa, wy * ca - wx * sa, tt * 0.5, ca, sa)
+            let c = m.shade(wx * ca + wy * sa, wy * ca - wx * sa, tt * 0.5, ca, sa, tex)
             let alpha = std.num.max((cover * 254.0).to_u32() & 0xfe, under)
             buf[at] = (c & 0x01ffffff) | (alpha << 24)
         }
     }
+    a.tex = move tex
     a.store(buf, w, h, m.half * Q, m.up * Q)
 }
 
@@ -325,17 +415,17 @@ fn Model.soft(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, k: f32) -> f32
 /// The colour of a material in plain light, channels 0..1.
 fn albedo(mat: i32) -> (f32, f32, f32) {
     match mat {
-        2 => (0.74, 0.78, 0.82), 3 => (0.27, 0.28, 0.31), 4 => (0.87, 0.79, 0.63), 5 => (0.88, 0.67, 0.22), 6 => (0.50, 0.35, 0.21)
+        2 => (0.74, 0.78, 0.82), 3 => (0.27, 0.28, 0.31), 4 => (0.87, 0.79, 0.63), 5 => (0.88, 0.67, 0.22), 6 => (0.50, 0.35, 0.21), 25 => (0.44, 0.33, 0.22)
         7 => (0.76, 0.17, 0.14), 8 => (0.71, 0.37, 0.25), 9 => (0.45, 0.58, 0.22), 10 => (0.66, 0.64, 0.33), 11 => (0.55, 0.42, 0.28)
         12 => (0.22, 0.62, 0.68), 13 => (0.23, 0.46, 0.74), 14 => (0.30, 0.46, 0.17), 15 => (0.47, 0.31, 0.67), 16 => (1.0, 0.68, 0.28)
-        17 => (0.93, 0.93, 0.91), 18 => (0.83, 0.63, 0.49), 19 => (0.33, 0.24, 0.17), 20 => (0.66, 0.62, 0.55), 21 => (0.85, 0.75, 0.52)
+        17 => (0.93, 0.93, 0.91), 18 => (0.83, 0.63, 0.49), 19 => (0.33, 0.24, 0.17), 20 => (0.69, 0.64, 0.56), 24 => (0.84, 0.75, 0.60), 21 => (0.85, 0.75, 0.52)
         22 => (1.0, 0.74, 0.22), 28 => (0.62, 0.52, 0.38), 31 => (0.15, 0.31, 0.14)
         _ => (0.5, 0.5, 0.5)
     }
 }
 
 /// The colour of the surface at a point as a pixel word; bit 24 marks a team pixel.
-fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32) -> u32 {
+fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, photo: [u32]) -> u32 {
     let mat = m.mat_at(x, y, z)
     let e: f32 = 0.007
     let nx = m.dist(x + e, y, z) - m.dist(x - e, y, z)
@@ -351,7 +441,10 @@ fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32) -> u32 {
     let diff = std.f32.max(wx * LX + wy * LY + mz * LZ, 0.0)
     let sun: f32 = if diff > 0.0 { diff * m.soft(x + mx * 0.03, y + my * 0.03, z + mz * 0.03, ca, sa, 9.0) } else { 0.0 }
     // Creases and the foot of walls gather shade.
-    let ao = 0.35 + 0.65 * std.f32.clamp(m.dist(x + mx * 0.12, y + my * 0.12, z + mz * 0.12) / 0.12, 0.0, 1.0)
+    // Two reaches: tight corners go dark, wide hollows go dim.
+    let near = std.f32.clamp(m.dist(x + mx * 0.07, y + my * 0.07, z + mz * 0.07) / 0.07, 0.0, 1.0)
+    let wide = std.f32.clamp(m.dist(x + mx * 0.3, y + my * 0.3, z + mz * 0.3) / 0.3, 0.0, 1.0)
+    let ao = (0.3 + 0.7 * near) * (0.55 + 0.45 * wide)
     let ground = if z < 0.2 && mz < 0.7 { 0.72 + z * 1.4 } else { 1.0 }
     let sky = (0.40 + 0.16 * mz + 0.06 * wy) * ao * ground
     let key = sun * 0.80
@@ -359,10 +452,38 @@ fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32) -> u32 {
     let small = m.zoom > 1.05
     let none: f32 = 0.0
     let (grain, hue) = if small { (weave(mat, x / m.zoom, y / m.zoom, z / m.zoom), none) } else { texture(mat, x, y, z, mx, my, mz) }
-    let tex = 1.0 + grain * 0.15
+    let tex = std.f32.clamp(1.0 + grain * 0.15, 0.22, 1.5)
+    // A photographed surface, laid on along the two axes the face lies in, replaces the drawn one.
+    let dr: f32 = 1.0
+    let dg: f32 = 1.0
+    let db: f32 = 1.0
+    if photo.len() > 0 && !small {
+        let flat = std.f32.abs(mz) > 0.75
+        let (id, rep, lod, strength) = skin(mat, flat)
+        if id >= 0 {
+            let along = if std.f32.abs(mx) > std.f32.abs(my) { y } else { x }
+            // Roofs and trunks always run their texture up the slope; boards stand upright on walls.
+            let (u, v) = if mat == 8 || mat == 25 { (along, 0.0 - z * (if mat == 8 { 1.5 } else { 1.0 })) } else if flat { (x, y) } else if mat == 6 { (z, along) } else { (along, 0.0 - z) }
+            let c = sample(photo, id, u * rep + 0.37, v * rep + 0.61, lod)
+            dr = std.f32.clamp(1.0 + ((c & 255).to_f32() / 128.0 - 1.0) * strength, 0.25, 1.9)
+            dg = std.f32.clamp(1.0 + (((c >> 8) & 255).to_f32() / 128.0 - 1.0) * strength, 0.25, 1.9)
+            db = std.f32.clamp(1.0 + (((c >> 16) & 255).to_f32() / 128.0 - 1.0) * strength, 0.25, 1.9)
+            // Of the drawn surface only ornament stays: arcades and dentils in masonry, leaf clusters, roof rows.
+            tex = match mat {
+                24 => if std.f32.abs(grain) >= 1.45 { tex } else { 1.0 },
+                14 | 31 => tex,
+                8 => 1.0 + (tex - 1.0) * 0.45,
+                20 | 6 => 1.0 + (tex - 1.0) * 0.3,
+                _ => 1.0,
+            }
+            hue = hue * 0.3
+        }
+    }
     if mat == gfx.R_TEAM {
         // Brightness only: 128 is the plain team colour.
-        let l = (sky + key) * tex * 150.0 + (if spec > 0.97 { 30.0 } else { 0.0 })
+        // On buildings team cloth is striped with white, like an awning.
+        let stripe = !small && fract((x + y) * 5.5 + z * 2.0) < 0.38
+        let l = if stripe { (150.0 + (sky + key) * 90.0) * (0.6 + 0.4 * dg) } else { (sky + key) * tex * dg * 150.0 + (if spec > 0.97 { 30.0 } else { 0.0 }) }
         return 0x01000000 | std.f32.clamp(l, 8.0, 255.0).to_u32()
     }
     let (ar, ag, ab) = albedo(mat)
@@ -372,9 +493,9 @@ fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32) -> u32 {
     }
     // Warm sun, cool sky. Polished metal and glazed tile catch a highlight.
     let shine: f32 = if (mat == 2 || mat == 12 || mat == 5 || mat == 17) && spec > 0.95 { (spec - 0.95) * 9.0 } else { 0.0 }
-    let r = ar * tex * (1.0 + hue * 0.07) * (sky * 0.84 + key * 1.06) + shine
-    let g = ag * tex * (sky * 0.92 + key * 1.0) + shine
-    let b = ab * tex * (1.0 - hue * 0.07) * (sky * 1.08 + key * 0.86) + shine
+    let r = ar * dr * tex * (1.0 + hue * 0.07) * (sky * 0.84 + key * 1.06) + shine
+    let g = ag * dg * tex * (sky * 0.92 + key * 1.0) + shine
+    let b = ab * db * tex * (1.0 - hue * 0.07) * (sky * 1.08 + key * 0.86) + shine
     gfx.pack(r * 255.0, g * 255.0, b * 255.0) & 0x00ffffff
 }
 
@@ -409,9 +530,12 @@ fn grain(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> f32 {
             let r = cell(row)
             let fr = fract(row)
             let col = h * 9.0 + (if r % 2 == 0 { 0.0 } else { 0.5 })
-            let d = (hash3(r, cell(col), 3) - 0.5) * 1.1
-            if fr < 0.24 { d -= 1.3 } else if fr > 0.78 { d += 0.5 }
-            if fract(col) < 0.16 { d -= 0.7 }
+            // Every tile its own shade, a few slipped or missing, moss in the lowest rows.
+            let t = hash3(r, cell(col), 3)
+            let d = (t - 0.5) * 2.2 + (hash3(cell(h * 60.0), cell(z * 60.0), 4) - 0.5) * 0.5
+            if fr < 0.24 { d -= 1.6 } else if fr > 0.78 { d += 0.7 }
+            if fract(col) < 0.16 { d -= 0.9 }
+            if t < 0.05 { d -= 2.4 }
             d
         }
         6 => {
@@ -435,8 +559,10 @@ fn grain(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> f32 {
             let row = z * 7.0
             let r = cell(row)
             let col = h * 5.0 + (if r % 2 == 0 { 0.0 } else { 0.5 })
-            let d = (hash3(r, cell(col), 5) - 0.5) * 1.3
-            if fract(row) < 0.17 || fract(col) < 0.1 { d -= 1.2 }
+            let d = (hash3(r, cell(col), 5) - 0.5) * 2.2 + (hash3(cell(h * 50.0), cell(z * 50.0), 6) - 0.5) * 0.6
+            if fract(row) < 0.17 || fract(col) < 0.1 { d -= 1.7 }
+            let streak = hash3(cell(h * 26.0), 3, 9)
+            if streak > 0.75 { d -= (streak - 0.75) * 6.0 * (1.0 - fract(z * 1.5)) }
             // Moss and damp where the wall meets the ground.
             if z < 0.1 { d -= 0.7 }
             d
@@ -456,20 +582,55 @@ fn grain(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> f32 {
             d
         }
         14 | 31 => {
-            // Foliage: small leaf clusters, lit from above, with deep gaps between them.
-            let c = hash3(cell(x * 13.0 + z * 4.0), cell(y * 13.0 - z * 4.0), cell(z * 11.0))
-            let f = hash3(cell(x * 40.0), cell(y * 40.0), cell(z * 40.0))
-            (c - 0.5) * 3.4 + (f - 0.5) * 1.6 + (if c < 0.16 { -2.4 } else { 0.0 }) + nz * 1.0 - 0.6
+            // Foliage: many small leaf clusters, each lit on top and dark below, with black gaps between.
+            let cx = x * 15.0 + z * 5.0
+            let cy = y * 15.0 - z * 5.0
+            let cz = z * 13.0
+            let c = hash3(cell(cx), cell(cy), cell(cz))
+            let up = fract(cz) - 0.5
+            let f = hash3(cell(x * 44.0), cell(y * 44.0), cell(z * 44.0))
+            (c - 0.5) * 3.6 + up * 2.6 + (f - 0.5) * 1.8 + (if c < 0.2 { -3.0 } else { 0.0 }) + nz * 1.2 - 0.4
         }
         12 => {
             // Glazed tiles on domes and trims: a diamond net with a darker joint and the odd pale tile.
             let u = (h + z) * 9.0
             let v = (h - z) * 9.0
-            let d = (hash3(cell(u), cell(v), 21) - 0.5) * 1.6
+            // Tiles of many blues, some bleached, laid in a net.
+            let t = hash3(cell(u), cell(v), 21)
+            let d = (t - 0.5) * 2.4 + (if t > 0.86 { 1.6 } else { 0.0 }) + (hash3(cell(h * 3.0), cell(z * 3.0), 23) - 0.5) * 1.2
             if fract(u) < 0.14 || fract(v) < 0.14 { d -= 1.5 }
             d
         }
         5 => (if fract(z * 14.0) < 0.2 { -1.0 } else { 0.0 }) + (hash3(cell(h * 20.0), cell(z * 14.0), 22) - 0.5) * 0.6
+        24 => {
+            if flat {
+                let d = (hash3(cell(x * 5.0), cell(y * 5.0), 4) - 0.5) * 1.8
+                if fract(x * 5.0) < 0.08 || fract(y * 5.0) < 0.08 { d -= 1.6 }
+                return d
+            }
+            // Dressed sandstone: every block its own tone, shadowed joints, chipped corners,
+            // dark streaks running down, and a blind arcade with lattice on every storey.
+            let row = z * 8.0
+            let r = cell(row)
+            let col = h * 4.6 + (if r % 2 == 0 { 0.0 } else { 0.5 })
+            let d = (hash3(r, cell(col), 5) - 0.5) * 2.4 + (hash3(cell(h * 50.0), cell(z * 50.0), 6) - 0.5) * 0.6
+            if fract(row) < 0.14 || fract(col) < 0.07 { d -= 1.7 }
+            if fract(row) > 0.86 && fract(col) > 0.9 { d -= 1.2 }
+            let streak = hash3(cell(h * 26.0), 3, 9)
+            if streak > 0.72 { d -= (streak - 0.72) * 7.0 * (1.0 - fract(z * 1.5)) }
+            if z < 0.1 { d -= 1.0 }
+            let zz = fract(z / 0.68) * 0.68
+            let ph = (fract(h * 2.3 + 0.5) - 0.5) / 2.3
+            let arch = if zz < 0.36 { std.f32.abs(ph) } else { std.f32.sqrt(ph * ph + (zz - 0.36) * (zz - 0.36)) }
+            if zz > 0.13 && arch < 0.125 {
+                // The recess: dark, with a lattice of pale bars.
+                return if fract(h * 26.0) < 0.22 || fract(z * 26.0) < 0.22 { -2.2 } else { -4.6 }
+            }
+            if zz > 0.11 && arch < 0.15 { return 1.6 }
+            // A band of dentils closes each storey.
+            if zz > 0.57 && zz < 0.64 { return if fract(h * 11.0) < 0.5 { 1.5 } else { -2.0 } }
+            d
+        }
         3 => (hash3(cell(h * 6.0), cell(z * 6.0), 10) - 0.5) * 0.6
         19 => (hash3(cell(h * 14.0), cell(z * 14.0), 12) - 0.5) * 0.8
         9 | 10 | 11 | 21 => {

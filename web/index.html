@@ -36,6 +36,7 @@
 <script>
 "use strict";
 const WASM = "%WASM%";
+const TEXTURES = "%TEXTURES%";
 // The game lays out 640x360 logical pixels and draws twice as fine.
 const W = 640, H = 360, PW = 1280, PH = 720, RATE = 32000, CHUNK = 1024;
 const SCREEN_PLAY = 6;
@@ -67,6 +68,13 @@ async function start() {
     snd: e.blood_alloc(CHUNK * 8, 16) >>> 0,
     info: e.blood_alloc(64, 16) >>> 0,
   };
+  // The photographed surfaces go in before anything is drawn.
+  if (TEXTURES.length > 16) {
+    const tex = Uint8Array.from(atob(TEXTURES), c => c.charCodeAt(0));
+    const at = e.blood_alloc(tex.length, 16) >>> 0;
+    new Uint8Array(e.memory.buffer, at, tex.length).set(tex);
+    e.ic_textures(game.h, at, tex.length);
+  }
 }
 
 /** Runs a call into the game. A trap leaves the instance unusable, so it is dropped. */

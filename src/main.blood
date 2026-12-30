@@ -25,6 +25,16 @@ pub fn ic_frame(h: u64, ms: f32, mut out: [u32]) -> u32 {
     1
 }
 
+/// Hands in the packed textures of assets/textures.bin. Call it before the first frame: sprites and ground
+/// painted afterwards wear them. Without it everything is drawn from formulas alone.
+@export("ic_textures")
+pub fn ic_textures(h: u64, data: [u8]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
+    let ok = a.at.textures(data)
+    let _ = std.hot.try_box_put<ui.App>(h, move a)
+    if ok { 1 } else { 0 }
+}
+
 /// Renders the next stretch of interleaved stereo sound at 32 kHz.
 @export("ic_audio")
 pub fn ic_audio(h: u64, mut out: [f32]) -> u32 {
@@ -65,5 +75,6 @@ pub fn root(flag: u32) -> u32 {
     let px: [u32; 1] = [0u32]
     let wave: [f32; 2] = [0.0f32, 0.0]
     let info: [i32; 1] = [0i32]
-    ic_input(h, 0, 0, 0, 0, 0) + ic_frame(h, 0.0, mut px) + ic_audio(h, mut wave) + ic_pause(h) + ic_probe(h, mut info)
+    let none: [u8; 1] = [0u8]
+    ic_textures(h, none) + ic_input(h, 0, 0, 0, 0, 0) + ic_frame(h, 0.0, mut px) + ic_audio(h, mut wave) + ic_pause(h) + ic_probe(h, mut info)
 }

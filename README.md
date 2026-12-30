@@ -46,9 +46,10 @@ Auf dem Handy: tippen wählt aus, lange drücken gibt Befehle, zwei Finger beweg
 ## Technik
 
 Simulation, Grafik, Oberfläche, Computergegner und Klang sind vollständig in Blood geschrieben. JavaScript reicht nur Eingaben,
-Bild und Ton durch ([`web/index.html`](web/index.html)). Es gibt keine Bild- oder Tondateien:
+Bild und Ton durch ([`web/index.html`](web/index.html)). Tondateien gibt es keine, an Bildern nur zwanzig kleine
+gemeinfreie Oberflächentexturen ([Nachweis](#texturen)):
 
-- **Bild:** 1280×720 in Echtfarben. Gebäude, Figuren und Bäume sind kleine 3D-Modelle, die beim Start mit weichen Schatten zu Sprites gerendert werden; der Boden wird je Karte gemalt.
+- **Bild:** 1280×720 in Echtfarben. Gebäude, Figuren und Bäume sind kleine 3D-Modelle, die beim Start mit weichen Schatten zu Sprites gerendert und dabei mit fotografierten Oberflächen (Stein, Ziegel, Holz, Putz, Metall) belegt werden; der Boden wird je Karte aus Gras-, Sand-, Erd- und Pflastertexturen gemalt. Ohne die Texturen (so laufen die Tests) rechnet das Spiel alle Oberflächen selbst.
 - **Ton:** Effekte, Stimmen und Musik entstehen Abtastwert für Abtastwert.
 - **Simulation:** fester Takt von 30 Schritten pro Sekunde, aus Startwert und Befehlen reproduzierbar.
 
@@ -90,3 +91,14 @@ Der Browsertest braucht Playwright mit Chromium (bei globaler Installation vorhe
 ```bash
 node tests/browser.mjs
 ```
+
+## Texturen
+
+Die Oberflächen in [`assets/textures/`](assets/textures/) stammen von [Poly Haven](https://polyhaven.com) und sind
+gemeinfrei ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Urheber: Rob Tuytel, Charlotte Baglioni,
+Amal Kumar, Dimitrios Savva, Rico Cilliers, Jenelle van Heerden, Matterfield, colormass und eye-candy.xyz.
+Datei für Datei mit Quelle und Änderungen: [`assets/textures/CREDITS.md`](assets/textures/CREDITS.md).
+Wasser und Laub sind weiterhin berechnet.
+
+Nach dem Ändern einer Textur packt `python3 tools/textures.py` (braucht Pillow) sie neu nach `assets/textures.bin`;
+`./build.sh` bettet diese Datei in die Seite ein.
