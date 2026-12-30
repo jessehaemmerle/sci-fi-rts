@@ -34,7 +34,7 @@ const picture = async (page, name) => { if (shots) await page.screenshot({ path:
 /** Clicks a point given in game pixels. */
 const click = (page, x, y, o) => page.mouse.click(x * 2 + 1, y * 2 + 1, o);
 
-// 1. The shipped file: menus and the first minute.
+// 1. The shipped file: menus, a first house and a first settler.
 {
   const page = await open("dist/ichor.html");
   await page.waitForTimeout(600);
@@ -44,17 +44,35 @@ const click = (page, x, y, o) => page.mouse.click(x * 2 + 1, y * 2 + 1, o);
   await page.keyboard.press("Escape");
   await click(page, 460, 228);
   await screen(page, 4);
+  await picture(page, "kodex");
   await page.keyboard.press("Escape");
   await click(page, 460, 168);
   await screen(page, 2);
   await picture(page, "auswahl");
-  await click(page, 526, 325);
+  await click(page, 526, 327);
   await screen(page, 6);
+  await page.waitForTimeout(800);
+  await picture(page, "start");
+  // No room yet: the colony centre refuses a settler.
+  await page.keyboard.press("b");
+  await page.keyboard.press("q");
+  assert.equal((await probe(page)).food, 200);
+  // An idle settler builds a house wherever it fits.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("q");
+  await until(page, () => ichorProbe().menu === 1);
+  await page.keyboard.press("q");
+  await until(page, () => ichorProbe().mode === 3);
+  for (const [x, y] of [[420, 120], [200, 120], [440, 200], [180, 200], [320, 230], [520, 150], [120, 150]]) {
+    if ((await probe(page)).mode !== 3) break;
+    await click(page, x, y);
+    await page.waitForTimeout(120);
+  }
+  assert.equal((await probe(page)).wood, 170, "Das Wohnmodul kostet 30 Holz");
+  await until(page, () => ichorProbe().cap === 10);
   await page.keyboard.press("b");
   await page.keyboard.press("q");
   await until(page, () => ichorProbe().used === 6);
-  assert.equal((await probe(page)).ichor, 250);
-  await until(page, () => ichorProbe().ichor > 260);
   assert.equal(await page.evaluate(() => audio.state), "running");
   await page.keyboard.press("p");
   await until(page, () => ichorProbe().paused === 1);
@@ -62,26 +80,38 @@ const click = (page, x, y, o) => page.mouse.click(x * 2 + 1, y * 2 + 1, o);
   await page.waitForTimeout(400);
   assert.equal((await probe(page)).tick, tick, "Pause muss die Zeit anhalten");
   await page.close();
-  console.log("ok  Menüs, Wirtschaft, Ton, Pause");
+  console.log("ok  Menüs, Hausbau, Siedler, Ton, Pause");
 }
 
-// 2. A staged battle fought with real mouse input until the report appears.
+// 2. A staged colony: a wall drawn with the mouse, then a battle fought until the report appears.
 {
   const page = await open("target/demo.html");
   await page.keyboard.press("Enter");
   await screen(page, 2);
   await page.keyboard.press("Enter");
   await screen(page, 6);
+  await page.keyboard.press("h");
   await page.evaluate(() => { game.e.ic_stage(game.h, 0); });
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(900);
+  await picture(page, "siedlung");
+  const { ore } = await probe(page);
+  await page.keyboard.press("Tab");
   await page.keyboard.press("b");
-  await page.mouse.move(455 * 2, 300 * 2);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("w");
+  await until(page, () => ichorProbe().menu === 2);
+  await page.keyboard.press("s");
+  await until(page, () => ichorProbe().mode === 3);
+  await page.mouse.move(500, 300);
+  await page.mouse.down();
+  await page.mouse.move(820, 300, { steps: 6 });
   await page.waitForTimeout(100);
-  await picture(page, "basis");
+  await picture(page, "mauer");
+  await page.mouse.up();
+  await until(page, o => ichorProbe().ore < o, ore);
   await page.evaluate(() => { game.e.ic_stage(game.h, 1); });
   await page.waitForTimeout(2600);
   await picture(page, "schlacht");
-  await page.keyboard.press("h");
   await page.evaluate(() => { game.e.ic_stage(game.h, 3); });
   await page.waitForTimeout(200);
   await page.mouse.move(4, 40);
@@ -93,8 +123,8 @@ const click = (page, x, y, o) => page.mouse.click(x * 2 + 1, y * 2 + 1, o);
   await until(page, () => ichorProbe().mode === 1);
   await click(page, 320, 150);
   assert.equal((await probe(page)).mode, 0);
-  // The rival starts new buildings next to the ruin; sweep the place until nothing stands.
-  for (let k = 0; k < 20 && (await probe(page)).screen === 6; k++) {
+  // The rival keeps building; sweep the place until nothing stands.
+  for (let k = 0; k < 40 && (await probe(page)).screen === 6; k++) {
     await page.waitForTimeout(2500);
     await page.keyboard.press("a");
     if ((await probe(page)).mode === 1) await click(page, [440, 200, 320][k % 3], [140, 140, 100][k % 3]);
@@ -103,10 +133,10 @@ const click = (page, x, y, o) => page.mouse.click(x * 2 + 1, y * 2 + 1, o);
   assert.equal((await probe(page)).winner, 0);
   await page.waitForTimeout(300);
   await picture(page, "ende");
-  await click(page, 386, 288);
+  await click(page, 416, 288);
   await screen(page, 2);
   await page.close();
-  console.log("ok  Kampf bis zum Sieg");
+  console.log("ok  Mauerbau und Kampf bis zum Sieg");
 }
 
 // 3. Overlapping mouse buttons: the order goes through and nothing stays pressed.

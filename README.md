@@ -1,6 +1,6 @@
 # ICHOR
 
-Ein isometrisches Retro-Echtzeitstrategiespiel für den Browser, geschrieben in [Blood](https://blood-lang.org).
+Ein isometrisches Retro-Echtzeitstrategiespiel im Stil von Age of Empires für den Browser, geschrieben in [Blood](https://blood-lang.org).
 
 ![Schlacht](docs/bilder/schlacht.png)
 
@@ -8,28 +8,37 @@ Ein isometrisches Retro-Echtzeitstrategiespiel für den Browser, geschrieben in 
 
 ## Die Welt
 
-Im 29. Jahrhundert treibt jenseits des Neptun der Leichnam eines Gottes. Sein kristallisiertes Blut, das **Ichor**,
-treibt jedes Schiff der Menschheit an, sein **Mark** jede Waffe. Gekämpft wird auf seinem Körper.
+Drei Flotten sind auf einer Gartenwelt gestrandet. Aus Wrackteilen und fremdem Holz bauen sie neu, von der Landung
+bis zurück zu den Sternen. Gestritten wird um **Ichor**, das goldene Kristallharz, ohne das kein Schiff springt.
 
-- **Eiserne Synode:** ein Kirchenstaat in Kathedralpanzern. Teuer, zäh, langsam. Die *Litanei* heilt und schützt.
-- **Freie Drift:** Gürtler-Clans auf Beutezug. Billig, schnell, große Reichweite. Der *Trümmerwurf* fällt aus dem Orbit.
-- **Der Körper:** Jeder Abbau hebt den **Puls**. Bei 25, 50 und 75 jagen Antikörper den gierigsten Spieler.
-  Bei 100 schlägt das Herz: Alle Gebäude reißen, und der Herzwächter erwacht.
+- **Eiserne Synode:** Kirchenstaat der Sternfahrer. Zähe Infanterie, billige Mauern und Türme. Elite: Templer.
+- **Freie Drift:** Clans der Gürtelschürfer. Flinke Siedler, günstige Reiterei. Elite: Skiff.
+- **Kernbund:** Offiziere der alten Flotte. Weit schießende Schützen, günstigere Zeitalter. Elite: Arkusschütze.
 
-Gefecht gegen einen bis drei Computergegner, drei Schlachtfelder, drei Stärken (der Computer verdient als Novize rund ein Drittel weniger, als Erzfeind ein Viertel mehr), 14 Einheiten, 16 Gebäude.
+## Spielablauf
+
+Wie in Age of Empires: Siedler sammeln **Nahrung** (Beeren, Graser, Felder), **Holz**, **Erz** und **Ichor** und tragen
+alles zum Koloniezentrum oder in Silo, Sägewerk und Schürflager. Wohnmodule schaffen Platz für bis zu 100 Einheiten.
+Vier **Zeitalter** (Landung, Siedlung, Schmiedezeit, Sternenzeit) schalten Gebäude, Truppen und Technologien frei.
+**Mauern, Tore, Türme und Festungen** schützen die Siedlung, Brecher und Werfer reißen sie ein. **Relikte** im Archiv
+liefern Ichor, in der Wildnis jagen Reißer. Gewonnen hat, wer alle Gebäude der Gegner zerstört.
+
+Gefecht gegen einen bis drei Computergegner, drei Karten, drei Stärken (der Computer verdient als Novize ein Fünftel
+weniger, als Erzfeind ein Viertel mehr), 11 Einheiten, 16 Gebäude, 14 Technologien.
 
 ## Bedienung
 
 | Eingabe | Wirkung |
 |---|---|
 | Linksklick, Rahmen, Doppelklick | auswählen, alle gleichen im Bild |
-| Rechtsklick | bewegen, angreifen, abbauen, reparieren, Sammelpunkt |
-| Q W E R T / A S D F G | Felder der Befehlskarte |
+| Rechtsklick | gehen, angreifen, sammeln, jagen, bauen, reparieren, abliefern, Sammelpunkt |
+| Q W E R T / A S D F G | Felder der Befehlskarte; bei Siedlern öffnen Q und W die Baulisten |
+| Mauer | Maustaste gedrückt halten und ziehen |
 | A + Klick | Angriff mit Vorrücken |
-| V | Fraktionskraft |
 | Umschalt + 1–9, dann 1–9 | Gruppen |
 | Pfeile, Bildrand, Mitteltaste, Minikarte | Karte bewegen |
-| Leertaste, B, Tab | letzter Angriff, Basis, untätiger Arbeiter |
+| Leertaste, B, Tab | letzter Angriff, Koloniezentrum, untätiger Siedler |
+| Entf | Auftrag oder Baustelle abbrechen, eigenes Gebäude abreißen |
 | Esc oder P, M, H | Pause, Ton, Berater |
 
 Auf dem Handy: tippen wählt aus, lange drücken gibt Befehle, zwei Finger bewegen die Karte.
@@ -40,13 +49,13 @@ Simulation, Grafik, Oberfläche, Computergegner und Klang sind vollständig in B
 Bild und Ton durch ([`web/index.html`](web/index.html)). Es gibt keine Bild- oder Tondateien:
 
 - **Bild:** 640×360 Pixel, 256 Farben. Die Figuren sind kleine 3D-Modelle, die beim Start zu Sprites gerendert werden.
-- **Ton:** Effekte, Stimmen und Musik entstehen Abtastwert für Abtastwert. Das Tempo folgt dem Puls.
+- **Ton:** Effekte, Stimmen und Musik entstehen Abtastwert für Abtastwert.
 - **Simulation:** fester Takt von 30 Schritten pro Sekunde, aus Startwert und Befehlen reproduzierbar.
 
 | Datei in `src/` | Aufgabe |
 |---|---|
 | `rules` | Werte, Namen und Texte aller Einheiten und Gebäude |
-| `world`, `path`, `units`, `command`, `pulse`, `ai` | Simulation |
+| `world`, `path`, `units`, `command`, `ai` | Simulation |
 | `gfx`, `art`, `models` | Bildspeicher, Schrift, Modelle |
 | `app`, `input`, `hud`, `screens`, `view`, `ground`, `effects` | Oberfläche und Darstellung |
 | `audio` | Klangsynthese und Musik |
@@ -66,7 +75,7 @@ Blood 0.0.27 wird gebraucht (Vorabversion, Installation siehe [blood-lang.org](h
 blood test --release --skip-tag match --engine native
 ```
 
-Ganze Partien Computer gegen Computer (etwa zwei Minuten) und die Siegquoten der Fraktionen:
+Ganze Partien Computer gegen Computer (einige Minuten) und die Siegquoten der Fraktionen:
 
 ```bash
 blood test --release --tag match --engine native

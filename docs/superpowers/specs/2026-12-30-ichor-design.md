@@ -43,3 +43,15 @@ Bild unter 8 ms pro Frame bei voller Armee; ein unabhängiger Test-Agent hat gep
 
 ## Nicht enthalten
 Kampagne, Mehrspieler, Speicherstände.
+
+
+## Nachtrag: Umbau auf Age-of-Empires-Stil
+
+Auf Wunsch wurde das Spiel nach dem ersten Stand neu ausgerichtet. Entschieden wurde:
+
+- **Gameplay:** voller AoE-Kern. Vier Rohstoffe mit Lagern, Felder, vier Zeitalter, Technologien, Mauern, Tore, Türme, Festung.
+- **Welt:** heller, natürlicher Planet mit Wiesen, Wäldern und Wasser statt des Gott-Leichnams. Ichor bleibt als goldener Kristall.
+- **Völker:** drei ähnliche Völker mit gemeinsamem Baum, eigenen Boni und je einer Eliteeinheit. Der Puls entfällt, dafür Wild und Relikte.
+- **Grafik:** kleine Figuren, große detailreiche Gebäude, Oberfläche wie in AoE II (Befehle links, Auswahl in der Mitte, Karte rechts).
+
+Bewusst weggelassen: Schiffe, Mönche, Markt und Handel, Garnison, Diplomatie.

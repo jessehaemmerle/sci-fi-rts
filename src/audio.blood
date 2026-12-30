@@ -249,67 +249,49 @@ fn Synth.chatter(mut s: Synth, g: f32, pan: f32, f: f32, angry: bool) {
 
 fn hz(note: i32) -> f32 { 55.0 * std.f32.pow(2.0, note.to_f32() / 12.0) }
 
-/// Chord roots over eight bars, in semitones above A.
-const ROOTS_S: [i32; 8] = [0, 0, 8, 7, 5, 5, 3, 7]
-const ROOTS_D: [i32; 8] = [0, 0, 10, 10, 5, 5, 3, 1]
-/// Lines in phrygian and dorian colours; -1 rests.
-const LINE_S: [i32; 32] = [24, -1, -1, 27, -1, 26, -1, -1, 24, -1, 22, -1, 20, -1, -1, -1, 19, -1, -1, 20, -1, 22, -1, 24, -1, -1, 26, -1, 23, -1, -1, -1]
-const LINE_D: [i32; 32] = [12, -1, 15, -1, 17, 18, 17, -1, 15, -1, 12, -1, -1, 10, 12, -1, 12, -1, 15, -1, 19, -1, 18, 17, -1, 15, -1, 13, 12, -1, -1, -1]
+/// Chord roots over eight bars, in semitones above A: a dorian tune and a mixolydian one.
+const ROOTS_S: [i32; 8] = [0, 10, 3, 5, 0, 3, 10, 7]
+const ROOTS_D: [i32; 8] = [5, 3, 10, 5, 5, 0, 3, 10]
+/// Melodies in eighths over four bars; -1 rests.
+const LINE_S: [i32; 32] = [24, -1, 26, 27, 29, -1, 27, 26, 22, -1, 24, 26, 27, -1, 26, -1, 27, -1, 29, 31, 34, -1, 31, 29, 29, -1, 27, 26, 24, -1, -1, -1]
+const LINE_D: [i32; 32] = [29, -1, 33, 34, 36, -1, 34, 33, 31, -1, 27, -1, 31, 34, -1, -1, 34, -1, 36, 38, 36, -1, 34, 33, 29, -1, 31, 33, 29, -1, -1, -1]
 
-/// One sixteenth of music.
+/// One sixteenth of music: a lute, a flute and a hand drum, like a camp fire far from home.
 fn Synth.compose(mut s: Synth) {
     let n = s.step
     s.step += 1
     let b = n % 16
     let bar = n / 16
     let part = bar / 8 % 4
-    let church = s.faction == 0
+    let first = s.faction == 0
     let d = s.danger
-    let root = if church { ROOTS_S[(bar % 8).to_u64()] } else { ROOTS_D[(bar % 8).to_u64()] }
-    // The heart: lub-dub on every bar, louder with the pulse.
-    if b == 0 || b == 3 || s.pulse > 0.5 && (b == 8 || b == 11) {
-        s.add(Voice { len: 0.32, wave: 0, f0: 74.0, f1: 34.0, gain: (0.30 + s.pulse * 0.35) * (if b % 8 == 0 { 1.0 } else { 0.7 }), music: true })
-    }
-    // Bass.
-    let on = if church { b == 0 || b == 8 || d > 0.5 && b % 2 == 0 } else { b % 4 == 0 || b % 8 == 3 || d > 0.4 && b % 2 == 0 }
-    if on {
+    let root = if first { ROOTS_S[(bar % 8).to_u64()] } else { ROOTS_D[(bar % 8).to_u64()] }
+    let third: i32 = if root == 0 || root == 7 { 3 } else { 4 }
+    // A soft drone under everything.
+    if b == 0 {
         let f = hz(root - (if root > 6 { 12 } else { 0 }))
-        s.add(Voice { len: if church { 0.5 } else { 0.22 }, wave: 1, f0: f, f1: f, c0: 320.0 + d * 700.0, c1: 120.0, gain: 0.26, music: true })
+        s.add(Voice { len: 16.0 * s.beat_len(), attack: 0.2, wave: 1, f0: f, f1: f, c0: 260.0, c1: 140.0, gain: 0.16, music: true })
     }
-    if church {
-        // Choir chords, one per bar.
-        if b == 0 {
-            let third: i32 = if root == 8 || root == 3 || root == 7 { 4 } else { 3 }
-            let bar_len = 16.0 * s.beat_len()
-            for k in 0i32..3 {
-                let f = hz(12 + root + (match k { 0 => 0, 1 => third, _ => 7 }))
-                s.add(Voice { len: bar_len * 1.1, attack: 0.5, wave: 4, f0: f, f1: f, gain: 0.085, pan: k.to_f32() * 0.5 - 0.5, vowel: k % 3, vib: 0.008, music: true })
-            }
-        }
-        if b == 0 && bar % 4 == 0 { s.bell(hz(12 + root), 0.16, 0.3, 2.6, 0.0, true) }
-    } else {
-        // Clanking percussion and a hollow pluck.
-        if b % 4 == 2 || d > 0.5 && b % 2 == 1 { s.add(Voice { len: 0.04, wave: 3, c0: 7800.0, c1: 5200.0, gain: 0.07, pan: 0.4, music: true }) }
-        if b == 4 || b == 12 {
-            s.add(Voice { len: 0.12, wave: 3, c0: 2600.0, c1: 900.0, gain: 0.17, pan: -0.2, music: true })
-            s.add(Voice { len: 0.18, wave: 2, f0: 311.0, f1: 305.0, c0: 2400.0, c1: 700.0, gain: 0.05, pan: -0.3, music: true })
-        }
+    // The lute picks the chord apart.
+    if b % 2 == 0 && (part != 3 || b % 4 == 0) {
+        let step: i32 = match b / 2 % 8 { 0 => 0, 1 => 7, 2 => 12, 3 => third + 12, 4 => 7, 5 => 12, 6 => third + 12, _ => 7 }
+        let f = hz(12 + root + step)
+        s.add(Voice { len: 0.55, attack: 0.002, wave: 2, f0: f, f1: f, c0: 2600.0, c1: 420.0, gain: 0.075, pan: -0.3, music: true })
     }
-    // Melody, with rests between verses.
-    if part != 0 || d > 0.6 {
+    // The flute enters after the first verse; it rests while the drums speak.
+    if part != 0 && d < 0.7 {
         let k = (n % 64 / 2).to_u64()
         if b % 2 == 0 {
-            let note = if church { LINE_S[k] } else { LINE_D[k] }
+            let note = if first { LINE_S[k] } else { LINE_D[k] }
             if note >= 0 {
-                let f = hz(note + (if part == 3 { 12 } else { 0 }))
-                if church {
-                    s.add(Voice { len: 0.9, attack: 0.03, wave: 1, f0: f, f1: f, c0: 1300.0, c1: 500.0, gain: 0.07, pan: 0.25, vib: 0.006, music: true })
-                } else {
-                    s.add(Voice { len: 0.35, attack: 0.002, wave: 2, f0: f, f1: f, c0: 2300.0, c1: 380.0, gain: 0.09, pan: 0.3, music: true })
-                }
+                let f = hz(note + (if part == 3 && first { 12 } else { 0 }))
+                s.add(Voice { len: 0.6, attack: 0.04, wave: 1, f0: f, f1: f, c0: 1500.0, c1: 700.0, gain: 0.06, pan: 0.3, vib: 0.007, music: true })
             }
         }
     }
+    // Hand drum and tambourine, livelier with the ages.
+    if b == 0 || b == 8 || s.pulse > 0.4 && b == 11 { s.add(Voice { len: 0.2, wave: 0, f0: 120.0, f1: 62.0, gain: 0.2, pan: -0.1, music: true }) }
+    if part != 0 && (b % 4 == 2 || s.pulse > 0.6 && b % 4 == 3) { s.add(Voice { len: 0.04, wave: 3, c0: 7800.0, c1: 5200.0, gain: 0.045, pan: 0.4, music: true }) }
     // War drums.
     if d > 0.35 {
         if b == 0 || b == 6 || b == 10 { s.add(Voice { len: 0.24, wave: 0, f0: 140.0, f1: 46.0, gain: 0.34 * d, pan: -0.15, music: true }) }
@@ -317,8 +299,8 @@ fn Synth.compose(mut s: Synth) {
     }
 }
 
-/// Seconds per sixteenth: 66 to 118 beats a minute.
-fn Synth.beat_len(s: Synth) -> f32 { 15.0 / (66.0 + s.pulse * 40.0 + s.danger * 12.0) }
+/// Seconds per sixteenth: 84 to 120 beats a minute.
+fn Synth.beat_len(s: Synth) -> f32 { 15.0 / (84.0 + s.pulse * 20.0 + s.danger * 16.0) }
 
 /// First two formants of ah, oh, oo.
 fn formant(v: i32) -> (f32, f32) { match v { 0 => (730.0, 1090.0), 1 => (560.0, 860.0), _ => (330.0, 760.0) } }
