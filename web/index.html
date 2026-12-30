@@ -69,12 +69,13 @@ async function start() {
     info: e.blood_alloc(64, 16) >>> 0,
   };
   // The photographed surfaces go in before anything is drawn.
-  if (TEXTURES.length > 16) {
+  // Should they be damaged, the game draws its surfaces itself.
+  if (TEXTURES.length > 16) try {
     const tex = Uint8Array.from(atob(TEXTURES), c => c.charCodeAt(0));
     const at = e.blood_alloc(tex.length, 16) >>> 0;
     new Uint8Array(e.memory.buffer, at, tex.length).set(tex);
     e.ic_textures(game.h, at, tex.length);
-  }
+  } catch (err) { console.warn("Texturen nicht lesbar, es geht ohne weiter"); }
 }
 
 /** Runs a call into the game. A trap leaves the instance unusable, so it is dropped. */
@@ -114,11 +115,14 @@ function frame(now) {
 function fit() {
   const dpr = devicePixelRatio || 1;
   const s = Math.min(innerWidth / W, innerHeight / H) * dpr;
-  // Whole multiples look best; fall back to filling the window when they would waste too much of it.
-  const n = Math.floor(s * 2) / 2;
-  const k = (n >= 0.5 && n / s > 0.84 ? n : s) / dpr;
+  // The picture always fills the window. Where one picture pixel covers a whole number of screen pixels
+  // it stays crisp; at any other scale it is smoothed, because uneven pixels look worse than soft ones.
+  const p = s * W / PW;
+  const whole = Math.round(p) >= 1 && Math.abs(p - Math.round(p)) < 0.01;
+  const k = (whole ? Math.round(p) * PW / W : s) / dpr;
   canvas.style.width = W * k + "px";
   canvas.style.height = H * k + "px";
+  canvas.style.imageRendering = whole ? "pixelated" : "auto";
 }
 addEventListener("resize", fit);
 fit();
@@ -136,7 +140,10 @@ function wake() {
 function pump() {
   if (!audio || audio.state !== "running") return;
   if (nextAt < audio.currentTime + 0.01) nextAt = audio.currentTime + 0.03;
-  while (nextAt < audio.currentTime + 0.11 && game) guard(g => {
+  // While sprites are rendered or the land is painted, frames run long: queue further ahead.
+  let ahead = 0.11;
+  if (game) guard(g => { const s = probe(g).screen; if (s === 0 || s === 5) ahead = 0.5; });
+  while (nextAt < audio.currentTime + ahead && game) guard(g => {
     g.e.ic_audio(g.h, g.snd, CHUNK * 2);
     const from = new Float32Array(g.e.memory.buffer, g.snd, CHUNK * 2);
     const buf = audio.createBuffer(2, CHUNK, RATE);

@@ -705,7 +705,25 @@ fn World.construct(mut w: World, i: u64) {
         return
     }
     let total = d.secs * rules.TPS
-    if site.built == 0 { w.stamp(t) }
+    if site.built == 0 {
+        w.stamp(t)
+        // Nobody is walled in: whoever idles on the plot is sent off it before the first stone is laid.
+        for j in 0..w.ents.len() {
+            let o = w.ents[j]
+            if !o.live || j == i || rules.is_building(o.kind) || o.order != O_IDLE || o.owner >= WILD { continue }
+            w.walker = o.owner
+            if w.go(o.x.to_i32(), o.y.to_i32()) { continue }
+            let (fx, fy) = w.nearest_free(o.x, o.y)
+            w.send(j, O_MOVE, fx.to_f32() + 0.5, fy.to_f32() + 0.5)
+        }
+    }
+    // The builder steps off the plot too and works from its edge.
+    w.walker = e.owner
+    if !w.go(e.x.to_i32(), e.y.to_i32()) {
+        let (fx, fy) = w.nearest_free(e.x, e.y)
+        w.glide(i, fx.to_f32() + 0.5, fy.to_f32() + 0.5, w.speed_of(i) / rules.TPS.to_f32())
+        return
+    }
     w.ents[t].built += 1
     // Hit points grow with the walls, spread evenly over the build time.
     let b = w.ents[t].built

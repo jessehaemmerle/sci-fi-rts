@@ -63,7 +63,8 @@ fn App.logo(mut a: App, x: i32, y: i32, k: i32) {
 
 fn App.draw_load(mut a: App) {
     // A few sprites per frame keep the page alive; the bar shows how many are done.
-    for _ in 0..4 { if !a.load_step() { a.screen = S_TITLE; break } }
+    a.at.left = (9000.0 * a.pace).to_i32()
+    while a.at.left > 0 { if !a.load_step() { a.screen = S_TITLE; break } }
     a.backdrop(false)
     a.logo(222, 110, 7)
     let k = a.job * 240 / total_jobs()
@@ -129,10 +130,12 @@ fn App.draw_setup(mut a: App) {
         let hot = a.inside(x, 38, 190, 150)
         a.fb.grad(x, 38, 190, 150, if on { gfx.R_GRASS } else { gfx.R_PANEL }, if on { 3.4 } else { 2.4 }, if on { 1.6 } else { 1.0 })
         a.fb.frame(x, 38, 190, 150, if on { gfx.col(gfx.R_GOLD, 6) } else { gfx.col(gfx.R_BONE, if hot { 5 } else { 2 }) })
-        let line: [i32; 4] = [rules.U_UNIQUE + f, 5, 1, 0]
-        for k in 0..4 {
+        // The people's own unit leads, twice life size; the common ranks stand behind it.
+        a.fb.blit_fit(a.at.px, a.sprite(rules.U_UNIQUE + f, 0.7854, 0), x + 6, 40, 72, 52, team(0), if on { 0 } else { -1 })
+        let line: [i32; 3] = [5, 1, 0]
+        for k in 0..3 {
             let s = a.sprite(line[k], 0.7854, 0)
-            a.fb.blit(a.at.px, s, x + 34 + k.to_i32() * 40, 84, team(0), if on { 0 } else { -1 }, 16)
+            a.fb.blit(a.at.px, s, x + 100 + k.to_i32() * 34, 84, team(0), if on { 0 } else { -1 }, 16)
         }
         let _ = a.fb.text(rules.civ_name(f), x + 8, 94, gfx.col(if on { gfx.R_GOLD } else { gfx.R_TEXT }, 6))
         let _ = a.fb.text_wrap(rules.civ_text(f), x + 8, 107, 176, ink(if on { 7 } else { 5 }))
@@ -160,7 +163,7 @@ fn App.draw_help(mut a: App) {
         ("Ziel", "Zerstöre alle Gebäude deiner Gegner. Mauern zählen nicht."),
         ("Rohstoffe", "Nahrung von Beeren, Grasern und Feldern, Holz aus dem Wald, Erz und Ichor aus Fels und Kristall. Siedler tragen alles zum Koloniezentrum oder ins passende Lager."),
         ("Wohnraum", "Jede Einheit braucht Platz. Wohnmodule schaffen ihn, bis höchstens 100."),
-        ("Zeitalter", "Landung, Siedlung, Schmiedezeit, Sternenzeit. Der Aufstieg im Koloniezentrum kostet Nahrung und Ichor und braucht zwei Gebäude des laufenden Zeitalters."),
+        ("Zeitalter", "Landung, Siedlung, Schmiedezeit, Sternenzeit. Der Aufstieg im Koloniezentrum kostet Nahrung, später auch Ichor, und braucht zwei Gebäude des laufenden Zeitalters."),
         ("Konter", "Lanzer schlagen Reiter, Reiter schlagen Schützen, Schützen schlagen Lanzer. Nur Brecher und Werfer knacken Mauern schnell."),
         ("Relikte", "Ein Siedler trägt sie ins Archiv. Dort liefern sie Ichor, solange das Archiv steht."),
         ("Wildnis", "Graser sind Nahrung, Reißer sind Ärger."),
@@ -237,7 +240,7 @@ fn App.draw_codex(mut a: App) {
 }
 
 fn App.draw_ground_load(mut a: App) {
-    let more = a.paint_ground(160)
+    let more = a.paint_ground(std.num.max((10.0 * a.pace).to_i32(), 2))
     a.backdrop(false)
     a.panel(200, 96, 240, 170)
     a.fb.text_mid(rules.map_name(a.map), 320, 106, gfx.col(gfx.R_GOLD, 6))

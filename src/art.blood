@@ -231,9 +231,16 @@ pub struct Atlas {
     /// Photographic textures, TEX words each: 256x256 and three halvings. Each channel holds the texel
     /// relative to the texture's mean colour, 128 for the mean. Empty until the page hands them in.
     pub tex: Vec<u32>
+    /// A sprite half rendered: its pixels so far, the shadow and clearance of its 2x2 blocks, the next row.
+    work: Vec<u32>
+    work_shade: Vec<u8>
+    work_clear: Vec<bool>
+    work_row: i32
+    /// Pixels `render_some` may still work through before it hands back.
+    pub left: i32
 }
 
-pub fn Atlas.new() -> Atlas { Atlas { px: [], sprites: [], tex: [] } }
+pub fn Atlas.new() -> Atlas { Atlas { px: [], sprites: [], tex: [], work: [], work_shade: [], work_clear: [], work_row: 0, left: 0 } }
 
 /// Words per texture: 256x256, 128x128, 64x64, 32x32.
 pub const TEX: u64 = 87040
@@ -241,8 +248,9 @@ pub const TEX: u64 = 87040
 /// Takes the packed textures: "ICTX", a count, then per texture a palette of 256 colours and 256x256 indices.
 pub fn Atlas.textures(mut a: Atlas, data: [u8]) -> bool {
     if data.len() < 5 || data[0] != 73 || data[1] != 67 || data[2] != 84 || data[3] != 88 { return false }
-    let n = data[4].to_u64()
-    if data.len() < 5 + n * 66304 { return false }
+    // A blob cut short still gives the textures that are whole; the rest stay drawn.
+    let n = std.num.min(data[4].to_u64(), (data.len() - 5) / 66304)
+    if n == 0 { return false }
     a.tex = Vec.filled<u32>(n * TEX, 0u32)
     for t in 0..n {
         let from = 5 + t * 66304
@@ -292,6 +300,8 @@ pub fn Atlas.textures(mut a: Atlas, data: [u8]) -> bool {
 
 /// One texel of texture `id` at (u, v) in repeats, from halving `lod`. Channels are relative to the mean, 128 = 1.
 pub fn sample(tex: [u32], id: i32, u: f32, v: f32, lod: i32) -> u32 {
+    // A texture that was not handed in reads as its own mean everywhere.
+    if tex.len() < (id + 1).to_u64() * TEX { return 0xff808080 }
     let size: i32 = 256 >> lod
     let off: u64 = match lod { 0 => 0, 1 => 65536, 2 => 81920, _ => 86016 }
     let x = std.f32.floor(u * size.to_f32()).to_i32() & (size - 1)
@@ -327,19 +337,37 @@ const PIXEL: f32 = 0.03
 
 /// Renders `m` turned by `angle` and appends it cropped. Returns its sprite number.
 pub fn Atlas.render(mut a: Atlas, m: Model, angle: f32) -> i32 {
+    loop {
+        a.left = 1000000
+        let s = a.render_some(m, angle)
+        if s >= 0 { return s }
+    }
+}
+
+/// Renders as much of `m` as `a.left` pixels allow, taking up where the last call for it stopped.
+/// Returns the sprite number once it is finished and -1 before.
+pub fn Atlas.render_some(mut a: Atlas, m: Model, angle: f32) -> i32 {
     let tex = std.mem.take(mut a.tex)
     let w = m.half * 2 * Q + 1
     let h = (m.up + m.down) * Q + 1
     let n = (w * h).to_u64()
-    let buf = Vec.filled<u32>(n, 0u32)
+    let sw = w / 2 + 1
+    if a.work_row == 0 {
+        a.work = Vec.filled<u32>(n, 0u32)
+        a.work_shade = Vec.filled<u8>((sw * (h / 2 + 1)).to_u64(), 0u8)
+        a.work_clear = Vec.filled<bool>((sw * (h / 2 + 1)).to_u64(), false)
+    }
+    let buf = std.mem.take(mut a.work)
+    let shade = std.mem.take(mut a.work_shade)
+    let clear = std.mem.take(mut a.work_clear)
+    let first = a.work_row
+    let last = std.num.min(h, first + std.num.max(a.left / w, 1))
+    a.left -= (last - first) * w
     let ca = std.f32.cos(angle)
     let sa = std.f32.sin(angle)
     let ztop = m.up.to_f32() / 19.6 + 0.05
     // Cast shadows are worked out once per 2x2 block: 0 unknown, else darkness + 1.
-    let sw = w / 2 + 1
-    let shade = Vec.filled<u8>((sw * (h / 2 + 1)).to_u64(), 0u8)
-    let clear = Vec.filled<bool>((sw * (h / 2 + 1)).to_u64(), false)
-    for j in 0i32..h {
+    for j in first..last {
         for i in 0i32..w {
             // The ground point under this pixel; the camera looks along (-.612, -.612, -.5).
             let u = (i - m.half * Q).to_f32() / (16 * Q).to_f32()
@@ -392,6 +420,14 @@ pub fn Atlas.render(mut a: Atlas, m: Model, angle: f32) -> i32 {
         }
     }
     a.tex = move tex
+    if last < h {
+        a.work = move buf
+        a.work_shade = move shade
+        a.work_clear = move clear
+        a.work_row = last
+        return -1
+    }
+    a.work_row = 0
     a.store(buf, w, h, m.half * Q, m.up * Q)
 }
 
@@ -460,7 +496,7 @@ fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, photo: [u32])
     if photo.len() > 0 && !small {
         let flat = std.f32.abs(mz) > 0.75
         let (id, rep, lod, strength) = skin(mat, flat)
-        if id >= 0 {
+        if id >= 0 && photo.len() >= (id + 1).to_u64() * TEX {
             let along = if std.f32.abs(mx) > std.f32.abs(my) { y } else { x }
             // Roofs and trunks always run their texture up the slope; boards stand upright on walls.
             let (u, v) = if mat == 8 || mat == 25 { (along, 0.0 - z * (if mat == 8 { 1.5 } else { 1.0 })) } else if flat { (x, y) } else if mat == 6 { (z, along) } else { (along, 0.0 - z) }

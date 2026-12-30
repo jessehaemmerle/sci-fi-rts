@@ -9,6 +9,7 @@ Bezogen wurden die 1K-Farbkarten (`*_diff_1k.jpg`) aus den CC0-Spiegeln von
 und nennt zu jeder Datei Urheber und Quelle bei Poly Haven); die SHA-256-Summen wurden gegen deren MANIFEST.tsv geprüft.
 
 Änderung an allen Dateien: von 1024×1024 auf 256×256 verkleinert (Lanczos) und als JPEG (Qualität 88) gespeichert.
+Ausnahme `17_cloth.jpg`: die Quelle `hessian_230` misst 1024×1018 und wurde vorher auf 1018×1018 beschnitten (linke obere Ecke).
 Das Spiel färbt sie beim Malen um (Helligkeitsverlauf der Textur mal Zielfarbe des Materials).
 `assets/textures.bin` ist dasselbe noch einmal, von `tools/textures.py` auf je 256 Farben gepackt.
 

@@ -31,6 +31,9 @@ Musiktempo, EKG-Anzeige und das Glühen der Adern im Boden (Palettenrotation).
 3. Das Blood-Paket `ui`: für Apps gedacht, kein Pixel-Look. Verworfen.
 
 ## Technik
+
+> Die Angaben zur Grafik in diesem Abschnitt (Farbrampen, Dithering) sind überholt; es gilt der Nachtrag „Darstellung in Echtfarben“ am Ende.
+
 - **Grafik:** Sprites sind beim Start in Blood per SDF-Raymarching vorgerenderte 3D-Modelle (wie in den 90ern üblich),
   8 Blickrichtungen, Farbrampen à 8 Stufen, Bayer-Dithering. Boden wird einmal je Karte als Bitmap erzeugt.
 - **Simulation:** fester Takt von 30 Hz, deterministisch aus Seed + Befehlen, ohne Zugriff auf Grafik oder Eingabe.
@@ -55,3 +58,24 @@ Auf Wunsch wurde das Spiel nach dem ersten Stand neu ausgerichtet. Entschieden w
 - **Grafik:** kleine Figuren, große detailreiche Gebäude, Oberfläche wie in AoE II (Befehle links, Auswahl in der Mitte, Karte rechts).
 
 Bewusst weggelassen: Schiffe, Mönche, Markt und Handel, Garnison, Diplomatie.
+
+## Nachtrag: Darstellung in Echtfarben
+
+Nach dem Vorbild von Age of Empires II DE wurde die Darstellung noch einmal umgebaut. Es gilt:
+
+- **Bild:** 1280×720 in Echtfarben (ein 32-Bit-Wort je Bildpunkt). Die Oberfläche rechnet weiter in 640×360 und wird
+  doppelt so fein gezeichnet; die Palette mit ihren Farbrampen dient nur noch Schrift, Leisten und Menüs.
+  Die Seite füllt das Fenster: bei ganzzahligem Vielfachen von 1280×720 scharf (`pixelated`), sonst geglättet.
+- **Sprites:** wie zuvor per SDF-Raymarching beim Start gerendert, jetzt mit weichen Schatten, zweistufiger
+  Umgebungsverdeckung und Teamfarbe als Maske, die beim Zeichnen eingefärbt wird. Nur Lebewesen haben acht Blickrichtungen.
+- **Texturen:** zwanzig gemeinfreie Fototexturen von Poly Haven (CC0) liegen als 256×256-JPEG in `assets/textures/`
+  (Nachweis in `CREDITS.md`). `tools/textures.py` packt sie auf je 256 Farben nach `assets/textures.bin`; `build.sh`
+  bettet diese Datei in die Seite ein, die sie vor dem ersten Bild über `ic_textures` übergibt. Modelle tragen sie
+  im Modellraum projiziert, der Boden mischt sie nach Geländemasken. Fehlt eine Textur oder die ganze Datei
+  (so laufen die Blood-Tests), wird die betreffende Oberfläche berechnet.
+- **Boden:** je Karte eine Bitmap von 5120×2560 Bildpunkten. Pflaster entsteht unter fertigen Gebäuden; fällt ein
+  Gebäude, wird Schutt darüber gestreut, sobald der Spieler die Stelle sieht. Aus der Karte neu gemalt wird nie.
+- **Laden:** Sprites und Boden entstehen in Scheiben. Das Spiel passt die Scheibe an die gemeldete Bilddauer an,
+  sodass ein Ladebild etwa 30 bis 45 ms dauert; die Seite reiht den Ton währenddessen eine halbe Sekunde voraus ein.
+- **Richtwerte:** Sprites laden in etwa 6 bis 9 s, der Boden in 6 bis 8 s, ein Spielbild in unter 10 ms (Median),
+  Arbeitsspeicher des Moduls um 70 MB, `dist/ichor.html` rund 2,5 MB.

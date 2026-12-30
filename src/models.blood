@@ -101,6 +101,9 @@ fn unit(kind: i32, s: f32) -> Model {
             m.cone(WOOD, 0.04, -0.12, 0.28, -0.06, -0.12, 0.66, 0.018, 0.018)
             m.box(STEEL, -0.03, -0.12, 0.66, 0.05, 0.015, 0.04, 0.0)
             m.box(LEATHER, -0.09, 0.0, 0.38, 0.03, 0.06, 0.07, 0.01)
+            // A dark belt and hat band, so the figure reads on pale ground whatever its colour.
+            m.cyl(LEATHER, 0.0, 0.0, 0.36, 0.085, 0.014)
+            m.cyl(LEATHER, 0.01, 0.0, 0.625, 0.058, 0.01)
         }
         1 => {
             // Gardist: helmet, round team shield, short sword.
@@ -168,8 +171,8 @@ fn unit(kind: i32, s: f32) -> Model {
             m.mirror()
             m.box(WOOD, -0.3, 0.17, 0.32, 0.025, 0.025, 0.14, 0.0)
             m.mirror()
-            m.wedge(ROOF, 0.0, 0.0, 0.46, 0.38, 0.24, 0.2)
-            m.box(TEAM, 0.0, 0.0, 0.5, 0.1, 0.19, 0.06, 0.0)
+            m.wedge(TEAM, 0.0, 0.0, 0.46, 0.38, 0.24, 0.2)
+            m.box(WOOD, 0.0, 0.0, 0.665, 0.39, 0.02, 0.012, 0.0)
             m.cone(WOOD, -0.3, 0.0, 0.3, 0.42, 0.0, 0.3, 0.06, 0.06)
             m.cone(STEEL, 0.42, 0.0, 0.3, 0.56, 0.0, 0.3, 0.085, 0.05)
         }
@@ -188,7 +191,9 @@ fn unit(kind: i32, s: f32) -> Model {
             m.ell(FIRE, -0.38, 0.0, 0.67, 0.045, 0.045, 0.035)
             m.box(STEEL, 0.3, 0.0, 0.24, 0.05, 0.1, 0.05, 0.01)
             m.cone(IRON, -0.3, -0.12, 0.2, -0.3, -0.12, 0.74, 0.012, 0.012)
-            m.box(TEAM, -0.22, -0.12, 0.67, 0.08, 0.01, 0.06, 0.0)
+            m.box(TEAM, -0.2, -0.12, 0.64, 0.1, 0.012, 0.09, 0.0)
+            m.box(TEAM, 0.0, 0.16, 0.24, 0.26, 0.012, 0.075, 0.0)
+            m.mirror()
         }
         8 => {
             // Templer: heavy plate, gold trim, tower shield, mace.
@@ -197,7 +202,9 @@ fn unit(kind: i32, s: f32) -> Model {
             m.box(FIRE, 0.07, 0.0, 0.64, 0.01, 0.04, 0.012, 0.0)
             m.ell(GOLD, 0.0, 0.13, 0.52, 0.06, 0.05, 0.05)
             m.mirror()
-            m.box(TEAM, 0.07, 0.0, 0.34, 0.012, 0.06, 0.13, 0.0)
+            m.box(TEAM, 0.07, 0.0, 0.36, 0.016, 0.085, 0.15, 0.0)
+            m.cone(TEAM, -0.07, 0.0, 0.52, -0.12, 0.0, 0.18, 0.07, 0.11)
+            m.ell(TEAM, 0.0, 0.0, 0.79, 0.04, 0.04, 0.055)
             m.box(TEAM, 0.1, 0.17, 0.4, 0.025, 0.02, 0.2, 0.01)
             m.box(GOLD, 0.1, 0.19, 0.44, 0.03, 0.01, 0.04, 0.0)
             m.cone(IRON, 0.06, -0.15, 0.36, 0.2, -0.15, 0.62, 0.018, 0.018)
@@ -221,7 +228,8 @@ fn unit(kind: i32, s: f32) -> Model {
         }
         _ => {
             // Arkusschütze: white helmet, team cape, long arc rifle with a glowing tip.
-            person(mut m, s, IRON, STEEL, 1.04)
+            person(mut m, s, IRON, TEAM, 1.04)
+            m.box(STEEL, 0.05, 0.0, 0.44, 0.02, 0.05, 0.05, 0.01)
             m.ell(WHITE, 0.0, 0.0, 0.59, 0.066, 0.066, 0.066)
             m.box(TEAL, 0.06, 0.0, 0.575, 0.01, 0.04, 0.012, 0.0)
             m.cone(TEAM, -0.07, 0.0, 0.5, -0.12, 0.0, 0.16, 0.06, 0.1)
@@ -678,8 +686,8 @@ fn building(role: i32) -> Model {
             m.box(WOOD, 0.3, -0.3, 1.55, 0.025, 0.025, 0.2, 0.0)
             m.box(WOOD, -0.3, -0.3, 1.55, 0.025, 0.025, 0.2, 0.0)
             m.spire(ROOF, 0.0, 0.0, 1.74, 0.46, 0.5)
-            m.box(TEAM, 0.38, 0.0, 1.05, 0.012, 0.12, 0.16, 0.0)
-            m.box(TEAM, 0.0, 0.38, 1.05, 0.12, 0.012, 0.16, 0.0)
+            m.box(TEAM, 0.385, 0.0, 0.98, 0.014, 0.15, 0.24, 0.0)
+            m.box(TEAM, 0.0, 0.385, 0.98, 0.15, 0.014, 0.24, 0.0)
             // A wider foot, arrow slits, brackets under the platform, creeper.
             m.cone(MASON, 0.0, 0.0, 0.0, 0.0, 0.0, 0.16, 0.46, 0.42)
             m.box(IRON, 0.36, 0.1, 0.62, 0.012, 0.014, 0.07, 0.0)
@@ -694,6 +702,9 @@ fn building(role: i32) -> Model {
             // Mauer: coursed stone with a walkway and a parapet on both faces; pieces meet edge to edge.
             m.box(MASON, 0.0, 0.0, 0.32, 0.5, 0.5, 0.32, 0.0)
             m.box(STONE, 0.0, 0.0, 0.03, 0.5, 0.5, 0.03, 0.0)
+            // A band in the owner's colour under the parapet of the two faces the camera sees.
+            m.box(TEAM, 0.5, 0.0, 0.56, 0.012, 0.5, 0.035, 0.0)
+            m.box(TEAM, 0.0, 0.5, 0.56, 0.5, 0.012, 0.035, 0.0)
             for k in 0i32..3 {
                 let t = -0.34 + 0.34 * k.to_f32()
                 m.box(MASON, 0.44, t, 0.72, 0.06, 0.1, 0.08, 0.0)
@@ -819,7 +830,7 @@ fn building(role: i32) -> Model {
 }
 
 fn wild(kind: i32, s: f32) -> Model {
-    let m = Model.new(24, 24, 12)
+    let m = Model.new(32, 26, 16)
     m.zoom = if kind == 29 { 1.2 } else { 1.5 }
     match kind {
         27 => {

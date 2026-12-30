@@ -187,7 +187,7 @@ pub fn name(kind: i32) -> str {
         17 => "Kaserne", 18 => "Schießstand", 19 => "Gleiterhof", 20 => "Schmiede", 21 => "Werkstatt", 22 => "Wachturm", 23 => "Mauer", 24 => "Tor"
         25 => "Festung", 26 => "Archiv"
         27 => "Graser", 28 => "Reißer", 29 => "Relikt"
-        30 | 31 => "Baum", 32 => "Beerenstrauch", 33 => "Erzfels", 34 => "Ichor-Kristall", _ => "Kadaver"
+        30 => "Laubbaum", 31 => "Nadelbaum", 32 => "Beerenstrauch", 33 => "Erzfels", 34 => "Ichor-Kristall", _ => "Kadaver"
     }
 }
 

@@ -230,7 +230,30 @@ fn App.draw_building(mut a: App, i: u64) {
     } else {
         // Under construction: solid from the ground up, a dithered promise above.
         let total = std.num.max(d.secs * rules.TPS, 1)
-        a.fb.blit(a.at.px, s, sx, sy, team(e.owner), -2, 6)
+        // The staked-out plot: a trodden diamond, a cord around it, a peg with a team flag at every corner.
+        let hw = d.size * 16
+        let hh = d.size * 8
+        let cord = gfx.col(gfx.R_SAND, 7)
+        let dark = gfx.col(gfx.R_EARTH, 1)
+        for row in -hh..=hh {
+            let w = hw - (if row < 0 { 0 - row } else { row }) * 2
+            if w > 0 { a.fb.dim(sx - w, sy + row, w * 2, 1, 1) }
+        }
+        a.fb.line(sx - hw, sy + 1, sx, sy - hh + 1, dark)
+        a.fb.line(sx, sy - hh + 1, sx + hw, sy + 1, dark)
+        a.fb.line(sx - hw, sy + 1, sx, sy + hh + 1, dark)
+        a.fb.line(sx, sy + hh + 1, sx + hw, sy + 1, dark)
+        a.fb.line(sx - hw, sy, sx, sy - hh, cord)
+        a.fb.line(sx, sy - hh, sx + hw, sy, cord)
+        a.fb.line(sx - hw, sy, sx, sy + hh, cord)
+        a.fb.line(sx, sy + hh, sx + hw, sy, cord)
+        let pegs: [(i32, i32); 4] = [(sx - hw, sy), (sx, sy - hh), (sx + hw, sy), (sx, sy + hh)]
+        for (px, py) in pegs {
+            a.fb.rect(px, py - 7, 1, 8, gfx.col(gfx.R_WOOD, 3))
+            a.fb.rect(px + 1, py - 7, 1, 8, dark)
+            a.fb.rect(px + 1, py - 8, 3, 2, gfx.col(team(e.owner), 5))
+        }
+        a.fb.blit(a.at.px, s, sx, sy, team(e.owner), -2, 9)
         let top = sy - (s.oy / gfx.K)
         let cut = top + (s.h / gfx.K) - (s.h / gfx.K) * e.built / total
         a.fb.clip(0, std.num.max(cut, TOP), gfx.W, BOTTOM)
@@ -240,7 +263,7 @@ fn App.draw_building(mut a: App, i: u64) {
     }
     let chosen = a.chosen(i)
     if chosen || e.hp < d.hp && e.done && e.owner == 0 && !rules.is_wall(e.kind) || !e.done && !rules.is_wall(e.kind) {
-        a.bar(sx, sy - (s.oy / gfx.K) - 4, if d.size > 1 { 34 } else { 14 }, if e.done { e.hp } else { e.built }, if e.done { d.hp } else { d.secs * rules.TPS }, !e.done)
+        a.bar(sx, if e.done { sy - (s.oy / gfx.K) - 4 } else { sy - d.size * 8 - 13 }, if d.size > 1 { 34 } else { 14 }, if e.done { e.hp } else { e.built }, if e.done { d.hp } else { d.secs * rules.TPS }, !e.done)
     }
 }
 
