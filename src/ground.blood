@@ -35,6 +35,12 @@ fn App.paint_ground(mut a: App, rows: i32) -> bool {
     to < gh
 }
 
+/// 0 below `a`, 1 above `b`, smooth in between.
+fn ramp_up(a: f32, b: f32, v: f32) -> f32 {
+    let t = std.f32.clamp((v - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn App.ground_at(a: App, px: i32, py: i32) -> u8 {
     // `px, py` are screen pixels of the big bitmap, K to a logical pixel.
     let u = (px - 1280 * gfx.K).to_f32() / (16 * gfx.K).to_f32()
@@ -45,77 +51,77 @@ fn App.ground_at(a: App, px: i32, py: i32) -> u8 {
     let edge = std.f32.min(std.f32.min(x, y), std.f32.min(n - x, n - y))
     if edge < 0.0 { return 0 }
     let seed: u32 = a.w.seed & 1023
-    let dither = (gfx.bayer(px, py).to_f32() - 7.5) / 16.0
-    let a1 = sim.noise(x * 0.45, y * 0.45, seed + 1)
+    let a1 = sim.noise(x * 0.3, y * 0.3, seed + 1)
     let a2 = sim.noise(x * 1.3, y * 1.3, seed + 2)
     let a3 = sim.noise(x * 4.1, y * 4.1, seed + 3)
-    let h = a1 * 0.55 + a2 * 0.3 + a3 * 0.15
-    // A random number per pixel and one per small clump of pixels.
+    // One random number per pixel, one per short upright stroke (a blade), one per small clump.
     let grit = sim.hash2(px, py, seed + 31)
-    let clump = sim.hash2(px / 3, py / 2, seed + 32)
+    let lean = (sim.hash2(px, 7, seed + 33) * 3.0).to_i32()
+    let blade = sim.hash2(px, (py + lean) / 3, seed + 34)
+    let clump = sim.hash2(px / 4, py / 3, seed + 32)
+    let stroke: f32 = if blade > 0.8 { 1.0 } else if blade < 0.22 { -1.0 } else { 0.0 }
 
-    let wet = a.cover(x, y, sim.T_WATER) + (a3 - 0.5) * 0.3
+    let wet = a.cover(x, y, sim.T_WATER) + (a3 - 0.5) * 0.22 + (a2 - 0.5) * 0.12
     if wet > 0.5 {
-        // Foam at the edge, pale shallows over sand, then deep water with ripples and glints.
-        if wet < 0.545 { return gfx.col(gfx.R_WHITE, (5.6 + dither * 3.0).to_i32()) }
-        let ripple = std.f32.abs(sim.noise(x * 1.6 + y * 0.5, y * 2.2, seed + 5) - 0.5)
-        if wet < 0.64 { return if grit > 0.93 { gfx.col(gfx.R_SAND, 4) } else { gfx.col(gfx.R_TEAL, std.num.clamp((5.4 - (wet - 0.545) * 14.0 + dither).to_i32(), 3, 6)) } }
-        let s = 4.4 - (wet - 0.6) * 5.5 + (if ripple < 0.035 { 1.5 } else if ripple < 0.07 { 0.6 } else { 0.0 }) + a2 * 0.9
-        if grit > 0.9975 { return gfx.col(gfx.R_WHITE, 7) }
-        return gfx.col(gfx.R_WATER, std.num.clamp((s + dither).to_i32(), 1, 6))
-    }
-    if wet > 0.33 {
-        // Beach: wet sand by the water, dry above, with pebbles and driftwood specks.
-        if grit > 0.975 { return gfx.col(if grit > 0.99 { gfx.R_STONE } else { gfx.R_EARTH }, 3 + (clump * 3.0).to_i32()) }
-        return gfx.col(gfx.R_SAND, std.num.clamp((3.4 + h * 2.2 - (wet - 0.33) * 9.0 + dither).to_i32(), 1, 6))
-    }
-    // Relief: compare with a point toward the light.
-    let hb = sim.noise(x * 0.45 - 0.16, y * 0.45 + 0.07, seed + 1) * 0.55 + sim.noise(x * 1.3 - 0.3, y * 1.3 + 0.13, seed + 2) * 0.3
-    let slope = (a1 * 0.55 + a2 * 0.3 - hb) * 7.0
-    let s = 3.0 + h * 1.5 + slope + (a3 - 0.5) * 0.9
-    // The rim of the map fades out.
-    if edge < 1.0 { s -= (1.0 - edge) * 3.0 }
-    // Under the trees: dark soil, leaf litter, roots and a little moss.
-    let wood = a.cover(x, y, sim.T_TREE)
-    if wood > 0.45 + (a3 - 0.5) * 0.5 {
-        if grit > 0.94 { return gfx.col(if grit > 0.98 { gfx.R_DRY } else { gfx.R_WOOD }, 2 + (clump * 2.5).to_i32()) }
-        let root = std.f32.abs(sim.noise(x * 2.6, y * 2.6 + 7.0, seed + 14) - 0.5)
-        if root < 0.018 { return gfx.col(gfx.R_LEATHER, 3) }
-        return gfx.col(if clump > 0.8 { gfx.R_GREEN } else { gfx.R_FOREST }, std.num.clamp((s - 1.7 + clump * 0.8 + dither).to_i32(), 0, 4))
-    }
-    // Bare, stony earth around rock and crystal.
-    let stone = a.cover(x, y, sim.T_ROCK) + a.cover(x, y, sim.T_CRYSTAL)
-    if stone > 0.3 + (a2 - 0.5) * 0.5 {
-        if grit > 0.955 { return gfx.col(gfx.R_STONE, 3 + (clump * 3.9).to_i32()) }
-        return gfx.col(gfx.R_EARTH, std.num.clamp((s - 0.4 + (clump - 0.5) * 0.9 + dither).to_i32(), 1, 6))
-    }
-    let patch = sim.noise(x * 0.17 + 9.0, y * 0.17, seed + 6) * 0.7 + a2 * 0.3
-    let dry_at: f32 = match a.w.map { 0 => 0.6, 1 => 0.68, _ => 0.74 }
-    // Trodden paths: bare in the middle, worn grass at the sides, a pebble here and there.
-    let path = std.f32.abs(sim.noise(x * 0.21 + 3.0, y * 0.21, seed + 8) - 0.5)
-    if path < 0.02 && patch > 0.4 {
-        if path < 0.011 + (a3 - 0.5) * 0.008 {
-            if grit > 0.97 { return gfx.col(gfx.R_STONE, 4 + (clump * 2.9).to_i32()) }
-            return gfx.col(gfx.R_EARTH, std.num.clamp((s + 0.7 + (clump - 0.5) * 0.8 + dither).to_i32(), 2, 6))
+        // Foam at the edge, turquoise shallows over sand, then deep water with small waves and glints.
+        if wet < 0.53 + (grit - 0.5) * 0.03 { return gfx.col(gfx.R_WHITE, if grit > 0.4 { 6 } else { 5 }) }
+        let wave = std.f32.abs(sim.noise(x * 1.5 + y * 0.6, y * 3.2 - x * 0.4, seed + 5) - 0.5)
+        let crest: f32 = if wave < 0.03 { 1.3 } else if wave < 0.07 { 0.5 } else { 0.0 }
+        if wet < 0.68 {
+            let depth = (wet - 0.53) / 0.15
+            // Shallows fade from sandy turquoise into blue, pixel by pixel.
+            if grit > depth * 1.15 { return gfx.col(gfx.R_TEAL, std.num.clamp((5.6 - depth * 1.6 + crest + (grit - 0.5) * 0.8).to_i32(), 3, 6)) }
         }
-        return gfx.col(gfx.R_DRY, std.num.clamp((s - 0.3 + dither).to_i32(), 1, 5))
+        if grit > 0.9978 { return gfx.col(gfx.R_WHITE, 7) }
+        let s = 4.3 - std.f32.min((wet - 0.6) * 4.0, 1.6) + crest + (a2 - 0.5) * 1.0 + (grit - 0.5) * 0.7
+        return gfx.col(gfx.R_WATER, std.num.clamp(s.to_i32(), 1, 6))
     }
-    // Damp, darker grass near the water.
-    if wet > 0.12 { s -= (wet - 0.12) * 5.0 }
-    // Three kinds of meadow: lush clover in the hollows, fresh grass, dry grass on the rises.
-    let lush = patch < 0.36 + dither * 0.08
-    let ramp = if patch > dry_at + dither * 0.1 { gfx.R_DRY } else if lush { gfx.R_GREEN } else { gfx.R_GRASS }
-    if lush { s -= 0.5 }
+    // Beach: wet and dark by the water, dry above, pebbles and driftwood; it frays into the grass.
+    let beach = ramp_up(0.26, 0.4, wet)
+    if grit < beach * 1.2 - 0.1 {
+        if grit < 0.012 { return gfx.col(if clump > 0.5 { gfx.R_STONE } else { gfx.R_EARTH }, 3 + (clump * 3.0).to_i32()) }
+        let damp = ramp_up(0.42, 0.5, wet) * 1.8
+        return gfx.col(gfx.R_SAND, std.num.clamp((4.6 + (a2 - 0.5) * 1.2 - damp + (blade - 0.5) * 1.2).to_i32(), 2, 6))
+    }
+    // Gentle relief: compare with a point toward the light.
+    let hb = sim.noise(x * 0.3 - 0.12, y * 0.3 + 0.05, seed + 1)
+    let tint = (a1 - 0.5) * 1.3 + (a1 - hb) * 5.0 + (a2 - 0.5) * 0.5
+    // The rim of the map fades out.
+    let rim: f32 = if edge < 1.0 { (1.0 - edge) * 3.0 } else { 0.0 }
+    // Under the trees: dark soil with leaf litter and roots, fraying out past the tree line.
+    let wood = a.cover(x, y, sim.T_TREE) + (a3 - 0.5) * 0.25
+    if grit < ramp_up(0.22, 0.6, wood) * 1.15 - 0.05 {
+        if blade > 0.93 { return gfx.col(if clump > 0.6 { gfx.R_DRY } else { gfx.R_WOOD }, 2 + (clump * 2.5).to_i32()) }
+        let root = std.f32.abs(sim.noise(x * 2.6, y * 2.6 + 7.0, seed + 14) - 0.5)
+        if root < 0.014 && wood > 0.6 { return gfx.col(gfx.R_LEATHER, 3) }
+        return gfx.col(if clump > 0.86 { gfx.R_GREEN } else { gfx.R_FOREST }, std.num.clamp((2.4 + tint * 0.5 + stroke * 0.7 - rim).to_i32(), 0, 4))
+    }
+    // Earth: under rock and crystal, and along a few trodden paths. Its edge is ragged, with tufts growing in.
+    let patch = sim.noise(x * 0.17 + 9.0, y * 0.17, seed + 6) * 0.7 + a2 * 0.3
+    let stone = a.cover(x, y, sim.T_ROCK) + a.cover(x, y, sim.T_CRYSTAL)
+    let path = std.f32.abs(sim.noise(x * 0.21 + 3.0, y * 0.21, seed + 8) - 0.5)
+    let trodden: f32 = if patch > 0.42 { 1.0 - ramp_up(0.004, 0.02, path) } else { 0.0 }
+    let bare = std.f32.max(ramp_up(0.12, 0.5, stone + (a2 - 0.5) * 0.3), trodden * 0.8) + (a3 - 0.5) * 0.3
+    if grit < bare * 1.2 - 0.12 && clump > 0.1 - bare * 0.1 {
+        if grit < 0.02 * bare { return gfx.col(gfx.R_STONE, 3 + (clump * 3.9).to_i32()) }
+        return gfx.col(gfx.R_EARTH, std.num.clamp((4.1 + tint * 0.6 + (clump - 0.5) * 1.3 + (grit - 0.5) * 0.9 - rim).to_i32(), 2, 6))
+    }
+    // Meadow: one calm green with a fine blade texture. Dry grass and clover are mixed in blade by blade,
+    // so their patches have no edge.
+    let dry_at: f32 = match a.w.map { 0 => 0.62, 1 => 0.7, _ => 0.76 }
+    let dry = ramp_up(dry_at - 0.1, dry_at + 0.12, patch) * 0.6 + bare * 0.5
+    let lush = ramp_up(0.42, 0.26, patch) * 0.55 + ramp_up(0.1, 0.3, wet) * 0.4
+    let ramp = if blade * 0.6 + clump * 0.4 < dry { gfx.R_DRY } else if blade * 0.5 + grit * 0.5 < lush { gfx.R_GREEN } else { gfx.R_GRASS }
     // Flowers grow in small clusters, each with its own colour.
     let bed = sim.hash2((x * 0.7).to_i32(), (y * 0.7).to_i32(), seed + 40)
-    if bed > 0.78 && ramp != gfx.R_DRY && grit > 0.972 && a3 > 0.45 {
-        return gfx.col(if bed > 0.93 { gfx.R_WHITE } else if bed > 0.86 { gfx.R_GOLD } else { gfx.R_VIOLET }, if grit > 0.99 { 7 } else { 6 })
+    if bed > 0.8 && ramp != gfx.R_DRY && grit > 0.985 && a3 > 0.5 {
+        return gfx.col(if bed > 0.93 { gfx.R_WHITE } else if bed > 0.86 { gfx.R_GOLD } else { gfx.R_VIOLET }, if grit > 0.995 { 7 } else { 6 })
     }
-    if grit > 0.9982 { return gfx.col(gfx.R_STONE, 5) }
-    // Tufts: a bright blade above a dark foot.
-    if clump > 0.84 { s += if py % 2 == 0 { 1.1 } else { -0.9 } } else if clump < 0.1 { s -= 0.7 }
-    if ramp == gfx.R_DRY && grit < 0.03 { return gfx.col(gfx.R_SAND, 4) }
-    gfx.col(ramp, std.num.clamp((s + dither).to_i32(), 1, 6))
+    if grit > 0.9992 { return gfx.col(gfx.R_STONE, 5) }
+    // Tufts: a bright tip above a dark foot.
+    let tuft: f32 = if clump > 0.9 { if py % 3 == 0 { 1.0 } else if py % 3 == 2 { -1.0 } else { 0.0 } } else { 0.0 }
+    let base: f32 = if ramp == gfx.R_DRY { 3.6 } else if ramp == gfx.R_GREEN { 4.0 } else { 4.3 }
+    gfx.col(ramp, std.num.clamp((base + tint * 0.55 + stroke * 0.75 + tuft - rim - ramp_up(0.1, 0.3, wet) * 0.8).to_i32(), 2, 6))
 }
 
 /// Leaves a permanent mark on the ground.

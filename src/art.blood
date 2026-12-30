@@ -331,7 +331,7 @@ fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, i: i32, j: i3
     if emissive(mat) { lum = 0.62 + 0.38 * std.f32.max(mz, 0.5 * wy) }
     let s = std.f32.clamp(lum, 0.0, 0.99) * 7.4 + 0.55
     // Buildings and scenery are big enough to show what they are made of; creatures stay clean.
-    let grain: f32 = if m.zoom > 1.05 || emissive(mat) { 0.0 } else { texture(mat, x, y, z, mx, my, mz) }
+    let grain: f32 = if emissive(mat) { 0.0 } else if m.zoom > 1.05 { weave(mat, x / m.zoom, y / m.zoom, z / m.zoom) } else { texture(mat, x, y, z, mx, my, mz) }
     let lo: f32 = if s > 1.6 { 1.0 } else { 0.0 }
     gfx.col(mat, std.f32.clamp(s + grain + (gfx.bayer(i, j).to_f32() - 7.5) / 22.0, lo, 7.9).to_i32())
 }
@@ -421,6 +421,29 @@ fn texture(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> f32 {
             if flat && fract(y * 7.0) < 0.2 { d -= 0.5 }
             d
         }
+        _ => 0.0
+    }
+}
+
+/// Restrained surface detail for creatures: folds in cloth, seams in plate, hair in fur.
+fn weave(mat: i32, x: f32, y: f32, z: f32) -> f32 {
+    match mat {
+        1 => {
+            // Cloth hangs in soft folds around the body and darkens at the hem.
+            let fold = fract((x - y) * 11.0 + z * 2.0)
+            (if fold < 0.2 { -0.75 } else if fold > 0.82 { 0.45 } else { 0.0 }) + (hash3(cell(x * 60.0), cell(y * 60.0), cell(z * 60.0)) - 0.5) * 0.35
+        }
+        2 | 3 | 17 => {
+            // Plate: a seam every hand's breadth, a rivet's glint now and then.
+            let seam = fract(z * 9.5 + 0.3)
+            (if seam < 0.14 { -0.9 } else { 0.0 }) + (if hash3(cell(x * 30.0), cell(y * 30.0), cell(z * 9.5)) > 0.9 { 0.7 } else { 0.0 })
+        }
+        19 | 6 => (hash3(cell(x * 45.0), cell(y * 45.0), cell(z * 18.0)) - 0.5) * 0.9
+        28 => {
+            // Fur: short strokes along the body, paler toward the belly.
+            (hash3(cell(x * 26.0), cell(y * 50.0), cell(z * 50.0)) - 0.5) * 1.5 + (if z < 0.16 { 0.5 } else { 0.0 })
+        }
+        15 | 20 => (hash3(cell(x * 40.0), cell(y * 40.0), cell(z * 40.0)) - 0.5) * 0.8
         _ => 0.0
     }
 }

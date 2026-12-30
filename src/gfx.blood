@@ -260,7 +260,8 @@ pub fn Fb.blit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, team: i32, li
 pub fn Fb.blit_fit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, w: i32, h: i32, team: i32, light: i32) {
     let bw = w * K
     let bh = h * K
-    let k = std.f32.max(std.f32.max(s.w.to_f32() / bw.to_f32(), s.h.to_f32() / bh.to_f32()), 0.5)
+    // Small sprites grow to fill the box, up to four times their size.
+    let k = std.f32.max(std.f32.max(s.w.to_f32() / bw.to_f32(), s.h.to_f32() / bh.to_f32()), 0.25)
     let dw = (s.w.to_f32() / k).to_i32()
     let dh = (s.h.to_f32() / k).to_i32()
     let ox = x * K + (bw - dw) / 2
