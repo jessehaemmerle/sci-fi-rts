@@ -254,11 +254,15 @@ fn World.think_war(mut w: World, p: u64, c: Census) {
     // The longer the quiet, the smaller the force it dares to send.
     let quiet = (w.tick - std.num.max(w.players[p].rested, first)) / (rules.TPS * 6)
     let need: i32 = std.num.max(need - std.num.max(quiet - 15, 0), 6)
+    // Without workers, or after five idle minutes, everyone goes: waiting would only drag the match out.
+    let last_stand = c.workers == 0 || quiet > 50
+    let need: i32 = if last_stand { std.num.clamp(c.force, 1, need) } else { need }
+    let guard: i32 = if last_stand { 0 } else { 4 + level * 2 }
     let raiders: i32 = 0
     for r in c.army { if w.find(r) is .Some(i) { if w.ents[i].raid { raiders += rules.def(w.ents[i].kind).supply } } }
     if !w.players[p].attacking {
         // A home guard stays behind.
-        if w.tick > first && c.force >= need + 4 + level * 2 {
+        if w.tick > first && c.force >= need + guard {
             w.players[p].attacking = true
             w.players[p].launched = need
             w.players[p].wave += 1

@@ -182,7 +182,8 @@ fn World.run_unit(mut w: World, i: u64) {
                 w.ents[i].aim = e.target
                 w.engage(i, t)
             } else {
-                w.idle(i)
+                // Target gone: clean up whatever stands around.
+                w.send(i, O_AMOVE, e.x, e.y)
             }
         }
         4 => w.gather(i)
@@ -263,7 +264,7 @@ fn World.fight_nearby(mut w: World, i: u64, extra: f32) -> bool {
     let far: f32 = std.f32.max(d.range + extra, if extra > 0.0 { 5.0 } else { d.range })
     let reach: f32 = if e.order == O_AMOVE || e.order == O_PATROL { std.f32.min(far, d.range + 3.0) } else { far }
     if (w.tick + i.to_i32()) % 9 == 0 || e.aim == 0 && (w.tick + i.to_i32()) % 3 == 0 {
-        let found = w.acquire(i, std.f32.max(reach, if extra > 0.0 { 5.0 } else { 0.0 }), e.order == O_AMOVE || e.order == O_PATROL)
+        let found = w.acquire(i, std.f32.max(reach, if extra > 0.0 { 5.0 } else { 0.0 }), e.order != O_HOLD)
         if found != e.aim { w.ents[i].aim = found; w.paths[i].clear() }
     }
     if w.find(w.ents[i].aim) is .Some(t) {

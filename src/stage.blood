@@ -7,6 +7,16 @@ pub fn App.stage(mut a: App, scene: i32) {
     let y = a.w.players[0].home_y
     let sx: f32 = if x < 40.0 { 1.0 } else { -1.0 }
     let sy: f32 = if y < 40.0 { 1.0 } else { -1.0 }
+    if scene == 2 { a.w.players[0].human = false; return }
+    if scene == 3 {
+        // A strong army right in front of the first rival.
+        let q = a.w.players[1]
+        let dx: f32 = if q.home_x < 40.0 { 1.0 } else { -1.0 }
+        let dy: f32 = if q.home_y < 40.0 { 1.0 } else { -1.0 }
+        for k in 0i32..14 { let _ = a.w.spawn(rules.unit(me, rules.U_HEAVY), 0, q.home_x + dx * (4.0 + (k % 4).to_f32()), q.home_y + dy * (4.0 + (k / 4).to_f32())) }
+        a.look_at(q.home_x, q.home_y)
+        return
+    }
     if scene == 0 {
         // A grown base.
         for r in 1i32..8 { if a.w.site_for(0, r) is .Some(s) { let _ = a.w.erect(rules.building(me, r), 0, s.0, s.1, true) } }

@@ -105,7 +105,7 @@ fn App.key(mut a: App, code: i32) {
 fn App.digit(mut a: App, n: i32) {
     let g = n.to_u64()
     if a.ctrl || a.shift {
-        if a.own_selection() { a.groups[g] = a.sel.clone(); a.say("Gruppe $n: ${a.sel.len()} Einheiten", gfx.R_TEXT) }
+        if a.own_selection() { a.groups[g] = a.sel.clone(); a.say("Gruppe $n gebildet: ${a.sel.len()}", gfx.R_TEXT) }
         return
     }
     let live: Vec<u32> = []

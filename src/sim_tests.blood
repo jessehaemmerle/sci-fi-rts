@@ -292,3 +292,15 @@ test "factions are level in an even fight" {
     let left = clash([(1, 6), (2, 4), (4, 2), (5, 1)], [(8, 8), (9, 3), (11, 2), (12, 1), (10, 1)], 4)
     assert left > -1200 && left < 1200
 }
+
+test "a computer without workers throws its last troops at the enemy" {
+    let w = World.new(9, 0, [0, 1], 0, true)
+    let x = w.players[0].home_x
+    let y = w.players[0].home_y
+    for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == 0 && rules.is_worker(w.ents[i].kind) { w.kill(i) } }
+    w.players[0].ichor = 0
+    let _ = w.spawn(1, 0, x + 3.0, y + 3.0)
+    w.tick = 460 * rules.TPS
+    for _ in 0i32..90 { w.step() }
+    assert w.players[0].attacking
+}
