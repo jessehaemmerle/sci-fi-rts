@@ -141,7 +141,9 @@ fn World.employ(mut w: World, p: u64, i: u64, res: i32) -> bool {
             if dist(e.x, e.y, k.0.to_f32(), k.1.to_f32()) < 12.0 && w.nearest_res(e.x, e.y, 12.0, res) is .Some(n) { w.gather_at(i, n.0, n.1) } else { w.gather_at(i, k.0, k.1) }
             return true
         }
-        return w.send_gather(i, res)
+        // Far deposits are better than none.
+        if w.nearest_res(hx, hy, 70.0, res) is .Some(k) { w.gather_at(i, k.0, k.1); return true }
+        return false
     }
     if w.nearest_res(hx, hy, 15.0, rules.FOOD) is .Some(k) { w.gather_at(i, k.0, k.1); return true }
     // Game close to home.
@@ -174,18 +176,21 @@ fn World.think_depots(mut w: World, p: u64, c: Census) {
         let coming = false
         for s in w.ents { if s.live && s.owner == owner && !s.done && rules.building_role(s.kind) == role && dist(s.x, s.y, e.tx, e.ty) < 9.0 { coming = true } }
         if coming { continue }
+        // Of the free spots around the deposit, the one nearest home saves the most walking.
         let kind = rules.building(role)
-        for r in 2i32..7 {
+        let best: f32 = 9999.0
+        let spot: Option<(i32, i32)> = .None
+        for r in 2i32..6 {
             for k in 0i32..8 * r {
                 let (dx, dy) = ring_at(r, k)
                 let x = e.tx.to_i32() + dx
                 let y = e.ty.to_i32() + dy
-                if w.roomy(kind, x, y, 2) {
-                    let _ = w.build(owner, [w.ref_of(i)], role, x, y)
-                    return
-                }
+                let d = dist(x.to_f32(), y.to_f32(), w.players[p].home_x, w.players[p].home_y) + r.to_f32() * 2.0
+                if d < best && w.roomy(kind, x, y, 2) { best = d; spot = .Some((x, y)) }
             }
         }
+        if spot is .Some(q) { let _ = w.build(owner, [w.ref_of(i)], role, q.0, q.1) }
+        return
     }
 }
 
@@ -395,7 +400,9 @@ fn World.think_war(mut w: World, p: u64, c: Census) {
     let foe_force: i32 = if foe_now >= 0 { w.census(foe_now).force } else { 0 }
     let need: i32 = if foe_now >= 0 && w.tick > first { std.num.min(need, foe_force * 3 / 2 + 6) } else { need }
     // With crushing numbers everyone marches.
-    let crush = foe_now >= 0 && w.tick > first && c.force >= foe_force * 3 + 10
+    // After forty minutes any edge will do: matches must end.
+    let late = w.tick > 40 * 60 * rules.TPS
+    let crush = foe_now >= 0 && w.tick > first && (c.force >= foe_force * 2 + 8 || late && c.force >= foe_force + 4)
     let need: i32 = if crush { c.force } else { need }
     let stay: i32 = if crush || last_stand { 0 } else { 4 + level * 2 }
     let raiders: i32 = 0
@@ -410,7 +417,8 @@ fn World.think_war(mut w: World, p: u64, c: Census) {
             let sent: i32 = 0
             for r in c.army {
                 let .Some(i) = w.find(r) else { continue }
-                if sent >= need { break }
+                // Everyone but the home guard goes.
+                if sent >= std.num.max(need, c.force - stay) { break }
                 w.ents[i].raid = true
                 w.ents[i].order = O_IDLE
                 sent += rules.def(w.ents[i].kind).pop

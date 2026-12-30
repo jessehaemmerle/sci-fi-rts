@@ -138,8 +138,8 @@ test "an age needs two of its buildings and opens new units" {
     assert w.train(barracks, rules.U_LANCER) == NO_AGE
     assert w.research(hq, rules.T_AGE3) == NO_AGE
     assert w.research(hq, rules.T_AGE2) == OK
-    // The Kernbund pays 15 % less for an age.
-    assert w.players[0].res[0] == 2000 - 340
+    // The Kernbund pays 10 % less for an age.
+    assert w.players[0].res[0] == 2000 - 360
     assert w.research(hq, rules.T_AGE2) == QUEUE_FULL
     w.run(rules.tech(rules.T_AGE2).secs + 1)
     assert w.players[0].age == 1
@@ -275,7 +275,7 @@ test "technologies sharpen blades, harden plate and toughen settlers" {
     assert w.ents[i].hp == hp + 15 && w.max_hp(0, rules.U_WORKER) == hp + 15 && w.plate(i, false) == 1
     let g = w.find(w.spawn(rules.U_GUARD, 0, 40.0, 40.0)) ?? 0
     // The Synode's infantry is tougher.
-    assert w.ents[g].hp == rules.def(rules.U_GUARD).hp * 115 / 100
+    assert w.ents[g].hp == rules.def(rules.U_GUARD).hp * 125 / 100
     let plate = w.plate(g, true)
     w.learn(0, rules.T_ARMOR)
     w.learn(0, rules.T_WEAPON)

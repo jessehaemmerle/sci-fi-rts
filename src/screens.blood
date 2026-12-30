@@ -124,7 +124,7 @@ fn App.draw_setup(mut a: App) {
     let _ = a.fb.text(rules.map_text(a.map), 110, 217, ink(4))
     a.foes = a.choose(30, 230, 498, "Gegner", a.foes - 1, ["Einer", "Zwei", "Drei"]) + 1
     a.level = a.choose(30, 252, 498, "Stärke", a.level, [rules.level_name(0), rules.level_name(1), rules.level_name(2)])
-    let _ = a.fb.text(match a.level { 0 => "Der Computer verdient 30 % weniger und greift spät an.", 1 => "Der Computer verdient so viel wie du.", _ => "Der Computer verdient ein Viertel mehr und greift früh an." }, 110, 273, ink(4))
+    let _ = a.fb.text(match a.level { 0 => "Der Computer verdient ein Fünftel weniger und greift spät an.", 1 => "Der Computer verdient so viel wie du.", _ => "Der Computer verdient ein Viertel mehr und greift früh an." }, 110, 273, ink(4))
     a.speed = a.choose(30, 286, 498, "Tempo", a.speed, ["Gemächlich", "Normal", "Schnell"])
     if a.button(30, 318, 110, 22, "Zurück", false) { a.leave() }
     if a.button(444, 314, 166, 26, "Schlacht beginnen", true) { a.begin() }

@@ -1,1 +1,385 @@
+/// Drives the interface the way the page does.
 namespace ui
+
+fn ready() -> App {
+    let a = App.new(7)
+    a.screen = S_TITLE
+    a.job = total_jobs()
+    for s in 0..a.spr.len() { a.spr[s] = 0 }
+    // One tiny sprite stands in for all of them.
+    a.at.sprites.push(gfx.Sprite { w: 1, h: 1, ox: 0, oy: 0, off: 0 })
+    a.at.px.push(40)
+    a
+}
+
+fn App.tap(mut a: App, x: i32, y: i32) { a.input(E_DOWN, x, y, 0, 0); a.input(E_UP, x, y, 0, 0) }
+
+fn playing() -> App {
+    let a = ready()
+    a.begin()
+    a.ground_row = GH
+    a.screen = S_PLAY
+    a.lessons = false
+    a.frame(16.0)
+    a
+}
+
+/// Screen position of the first unit or building of a kind.
+fn App.spot(a: App, kind: i32) -> (i32, i32) {
+    for e in a.w.ents { if e.live && e.owner == 0 && e.kind == kind { return a.project(e.x, e.y, if rules.is_building(kind) { 0.0 } else { 0.3 }) } }
+    (0, 0)
+}
+
+fn App.wait(mut a: App, secs: i32) { for _ in 0i32..secs * 10 { a.frame(100.0) } }
+
+/// Screen position of a card slot.
+fn slot_at(k: i32) -> (i32, i32) { (CARD_X + k % 5 * 39 + 18, CARD_Y + k / 5 * 37 + 17) }
+
+fn App.pick_workers(mut a: App) {
+    a.sel.clear()
+    for i in 0..a.w.ents.len() { if a.w.ents[i].live && a.w.ents[i].owner == 0 && a.w.ents[i].kind == rules.U_WORKER { a.sel.push(a.w.ref_of(i)) } }
+}
+
+/// Moves the pointer over the battlefield until a building of the armed kind fits, and clicks there.
+fn App.place_somewhere(mut a: App) -> bool {
+    let kind = rules.building(a.mode_arg)
+    for y in 40i32..250 {
+        for x in 30i32..610 {
+            if x % 12 != 0 || y % 12 != 0 { continue }
+            a.input(E_MOVE, x, y, 0, 0)
+            let (tx, ty) = a.place_at(kind)
+            if !a.w.can_place(kind, tx, ty) || !a.known_ground(tx, ty, rules.def(kind).size) { continue }
+            a.tap(x, y)
+            return true
+        }
+    }
+    false
+}
+
+test "every screen draws, for every people and map" {
+    let a = ready()
+    for s in [S_TITLE, S_SETUP, S_HELP, S_CODEX, S_END, S_PLAY] {
+        a.screen = s
+        a.ground = Vec.filled<u8>((GW * GH).to_u64(), 70u8)
+        a.frame(16.0)
+        a.frame(16.0)
+        assert a.screen == s || s == S_PLAY
+    }
+    for k in 0i32..rules.KINDS { a.screen = S_CODEX; a.codex = k; a.frame(16.0) }
+    for civ in 0i32..3 {
+        a.civ = civ
+        a.map = civ
+        a.foes = civ + 1
+        a.begin()
+        assert a.w.players.len() == (civ + 2).to_u64() && a.w.players[0].civ == civ
+        for _ in 0..30 { a.frame(16.0) }
+        assert a.screen == S_PLAY
+        a.wait(2)
+    }
+}
+
+test "title buttons lead to their screens" {
+    let a = ready()
+    a.tap(460, 198)
+    a.frame(16.0)
+    assert a.screen == S_HELP
+    a.key(K_ESC)
+    assert a.screen == S_TITLE
+    a.tap(460, 228)
+    a.frame(16.0)
+    assert a.screen == S_CODEX
+    a.key(K_ESC)
+    a.tap(460, 168)
+    a.frame(16.0)
+    assert a.screen == S_SETUP
+    // The third people, then start.
+    a.tap(28 + 2 * 196 + 90, 100)
+    a.frame(16.0)
+    assert a.civ == 2
+    a.key(K_ENTER)
+    assert a.screen == S_GROUND && a.w.players[0].civ == 2
+}
+
+test "B selects the colony centre, Q trains a settler once there is room" {
+    let a = playing()
+    a.key(66)
+    assert a.lead() == rules.building(rules.B_HQ)
+    a.key(81)
+    assert a.w.players[0].res[0] == 200
+    // Room first.
+    let _ = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, true)
+    a.w.recount()
+    a.key(81)
+    a.key(81)
+    assert a.w.players[0].res[0] == 100
+    a.key(71)
+    assert a.w.players[0].res[0] == 150
+    a.wait(16)
+    assert a.w.count(0, rules.U_WORKER, true) == 5
+}
+
+test "settlers open the building list, pick a house and build it" {
+    let a = playing()
+    a.pick_workers()
+    assert a.card()[0].act == A_MENU && a.card()[5].act == A_ATTACK
+    a.key(81)
+    assert a.menu == 1 && a.card()[0].act == A_BUILD && a.card()[0].arg == rules.B_HOUSE && a.card()[9].act == A_BACK
+    a.key(K_ESC)
+    assert a.menu == 0 && !a.paused
+    let (sx, sy) = slot_at(0)
+    a.input(E_MOVE, sx, sy, 0, 0)
+    a.tap(sx, sy)
+    a.frame(16.0)
+    assert a.menu == 1
+    a.key(81)
+    assert a.mode == M_BUILD && a.mode_arg == rules.B_HOUSE
+    assert a.place_somewhere()
+    assert a.mode == M_NONE && a.menu == 0 && a.w.players[0].res[1] == 170
+    a.wait(20)
+    assert a.w.count(0, rules.building(rules.B_HOUSE), true) == 1 && a.w.players[0].cap == 10
+}
+
+test "what the age does not allow yet is refused with a reason" {
+    let a = playing()
+    a.pick_workers()
+    a.key(87)
+    assert a.menu == 2
+    let c = a.card()
+    assert c[0].why == sim.OK && c[1].why == sim.NO_AGE && c[6].arg == rules.B_WALL && c[6].why == sim.NO_AGE
+    a.key(87)
+    assert a.mode == M_NONE && a.notes.len() > 0
+    a.key(66)
+    assert a.card()[1].act == A_RESEARCH && a.card()[1].arg == rules.T_AGE2 && a.card()[1].why == sim.NEED_TWO
+}
+
+test "a wall follows the pointer from press to release" {
+    let a = playing()
+    a.w.learn(0, 0)
+    a.pick_workers()
+    a.key(87)
+    a.key(83)
+    assert a.mode == M_BUILD && a.mode_arg == rules.B_WALL
+    // Five free tiles in a row somewhere near the centre.
+    let wall = rules.building(rules.B_WALL)
+    let hx = a.w.players[0].home_x.to_i32()
+    let hy = a.w.players[0].home_y.to_i32()
+    let at: (i32, i32) = (0i32, 0i32)
+    for ty in hy - 7..hy + 7 {
+        for tx in hx - 7..hx + 3 {
+            let free = true
+            for k in 0i32..5 { if !a.w.can_place(wall, tx + k, ty) { free = false } }
+            if free && at.0 == 0 { at = (tx, ty) }
+        }
+    }
+    assert at.0 != 0
+    let (x, y) = a.project(at.0.to_f32() + 0.5, at.1.to_f32() + 0.5, 0.0)
+    a.input(E_DOWN, x, y, 0, 0)
+    assert a.walling
+    a.input(E_MOVE, x + 64, y + 32, 0, 0)
+    assert a.wall_tiles().len() == 5
+    a.frame(16.0)
+    a.input(E_UP, x + 64, y + 32, 0, 0)
+    assert !a.walling && a.w.count(0, rules.building(rules.B_WALL), false) == 5
+    assert a.w.players[0].res[2] == 100 - 5 * 5
+    // A right click drops a wall that is being drawn.
+    a.key(87)
+    a.key(83)
+    a.input(E_DOWN, x, y + 16, 0, 0)
+    assert a.walling
+    a.input(E_RIGHT, x + 40, y + 16, 0, 0)
+    a.input(E_UP, x + 40, y + 16, 0, 0)
+    assert a.w.count(0, rules.building(rules.B_WALL), false) == 5
+}
+
+test "right click gathers, hunts, farms and fetches, depending on what is under the pointer" {
+    let a = playing()
+    let hx = a.w.players[0].home_x
+    let hy = a.w.players[0].home_y
+    a.pick_workers()
+    let lead = (a.sel[0] % 1024).to_u64()
+    // A tree.
+    let tree = a.w.nearest_res(hx, hy, 14.0, rules.WOOD) ?? (0, 0)
+    a.look_at(tree.0.to_f32(), tree.1.to_f32())
+    a.w.update_sight()
+    for i in 0..a.w.vis.len() { a.w.vis[i] = 2 }
+    let (tx, ty) = a.project(tree.0.to_f32() + 0.5, tree.1.to_f32() + 0.5, 0.0)
+    a.input(E_RIGHT, tx, ty, 0, 0)
+    assert a.w.ents[lead].order == sim.O_GATHER && a.w.ents[lead].carry == rules.WOOD
+    // A grazer.
+    let prey = a.w.spawn(rules.GRAZER, sim.WILD, hx + 3.0, hy + 4.5)
+    a.look_at(hx, hy)
+    let (gx, gy) = a.project(hx + 3.0, hy + 4.5, 0.3)
+    a.input(E_RIGHT, gx, gy, 0, 0)
+    assert a.w.ents[lead].order == sim.O_ATTACK && a.w.ents[lead].target == prey
+    // A relic.
+    let relic = a.w.spawn(rules.RELIC, sim.WILD, hx - 3.0, hy + 4.5)
+    let (rx, ry) = a.project(hx - 3.0, hy + 4.5, 0.3)
+    a.input(E_RIGHT, rx, ry, 0, 0)
+    let fetching: i32 = 0
+    for r in a.sel { if a.w.ents[(r % 1024).to_u64()].order == sim.O_FETCH && a.w.ents[(r % 1024).to_u64()].target == relic { fetching += 1 } }
+    assert fetching == 1
+    // A field.
+    let farm = a.w.erect(rules.building(rules.B_FARM), 0, hx.to_i32() + 4, hy.to_i32() + 3, true)
+    let (fx, fy) = a.project(hx + 5.5, hy + 4.5, 0.0)
+    a.input(E_RIGHT, fx, fy, 0, 0)
+    let farming: i32 = 0
+    for r in a.sel { if a.w.ents[(r % 1024).to_u64()].order == sim.O_FARM && a.w.ents[(r % 1024).to_u64()].target == farm { farming += 1 } }
+    assert farming == 1
+}
+
+test "soldiers move, attack-move, hold and are boxed before settlers" {
+    let a = playing()
+    let r = a.w.spawn(rules.U_GUARD, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 4.0)
+    a.frame(16.0)
+    a.input(E_DOWN, 10, TOP + 2, 0, 0)
+    a.input(E_MOVE, 630, BOTTOM - 2, 0, 0)
+    a.input(E_UP, 630, BOTTOM - 2, 0, 0)
+    assert a.sel.len() == 2 && a.lead() == rules.U_SCOUT
+    a.sel = [r]
+    let i = a.w.find(r) ?? 9999
+    a.input(E_RIGHT, 320, 200, 0, 0)
+    assert a.w.ents[i].order == sim.O_MOVE
+    a.key(65)
+    assert a.mode == M_ATTACK
+    a.tap(300, 220)
+    assert a.w.ents[i].order == sim.O_AMOVE && a.mode == M_NONE
+    a.key(68)
+    assert a.w.ents[i].order == sim.O_HOLD
+    a.key(70)
+    a.tap(300, 220)
+    assert a.w.ents[i].order == sim.O_PATROL
+}
+
+test "control groups survive losses" {
+    let a = playing()
+    let x = a.w.players[0].home_x
+    let y = a.w.players[0].home_y
+    let one = a.w.spawn(rules.U_GUARD, 0, x + 3.0, y + 4.0)
+    let two = a.w.spawn(rules.U_GUARD, 0, x + 4.0, y + 4.0)
+    a.sel = [one, two]
+    a.input(E_KEY, 0, 0, 49, 1)
+    a.sel.clear()
+    a.w.kill(a.w.find(one) ?? 0)
+    a.input(E_KEY, 0, 0, 49, 0)
+    assert a.sel.len() == 1 && a.sel[0] == two
+}
+
+test "delete cancels a site and pulls down a finished building" {
+    let a = playing()
+    let site = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, false)
+    a.sel = [site]
+    let wood = a.w.players[0].res[1]
+    a.key(K_DELETE)
+    assert a.w.find(site).is_none() && a.w.players[0].res[1] == wood + 22
+    let house = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, true)
+    a.sel = [house]
+    a.key(K_DELETE)
+    assert a.w.find(house).is_none() && a.w.players[0].res[1] == wood + 22
+}
+
+test "pausing stops the clock, giving up leads home" {
+    let a = playing()
+    a.wait(1)
+    let t = a.w.tick
+    a.key(K_ESC)
+    a.wait(1)
+    assert a.paused && a.w.tick == t
+    a.tap(320, 258)
+    a.frame(16.0)
+    assert a.screen == S_TITLE
+}
+
+test "destroying the last enemy building shows the victory report" {
+    let a = playing()
+    for i in 0..a.w.ents.len() { if a.w.ents[i].live && a.w.ents[i].owner == 1 && rules.is_building(a.w.ents[i].kind) { a.w.kill(i) } }
+    a.wait(3)
+    assert a.screen == S_END && a.w.winner == 0
+    a.tap(416, 288)
+    a.frame(16.0)
+    assert a.screen == S_SETUP
+}
+
+test "enemies in the fog are neither drawn nor clickable, but remembered buildings stay" {
+    let a = playing()
+    let ex = a.w.players[1].home_x
+    let ey = a.w.players[1].home_y
+    a.look_at(ex, ey)
+    a.frame(16.0)
+    assert a.pick(320, 140).is_none()
+    assert a.ghosts.len() == 0
+    let scout = a.w.spawn(rules.U_SCOUT, 0, ex + 5.0, ey + 5.0)
+    a.w.update_sight()
+    a.frame(16.0)
+    assert a.ghosts.len() >= 1
+    a.w.kill(a.w.find(scout) ?? 0)
+    a.wait(1)
+    assert a.ghosts.len() >= 1
+}
+
+test "a finger that starts a pan does not carry out the armed command" {
+    let a = playing()
+    a.sel = [a.w.spawn(rules.U_GUARD, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 4.0)]
+    a.mode = M_ATTACK
+    a.input(E_DOWN, 320, 150, 0, 4)
+    assert a.mode == M_ATTACK
+    a.input(E_BLUR, 0, 0, 0, 4)
+    a.input(E_UP, 320, 150, 0, 4)
+    assert a.mode == M_ATTACK
+    // A long press on the panel keeps the command armed.
+    a.input(E_RIGHT, 100, 330, 0, 4)
+    assert a.mode == M_ATTACK
+    a.input(E_DOWN, 320, 150, 0, 4)
+    a.input(E_UP, 320, 150, 0, 4)
+    assert a.mode == M_NONE
+    assert a.w.ents[(a.sel[0] % 1024).to_u64()].order == sim.O_AMOVE
+}
+
+test "an attack order on the minimap leaves the view alone" {
+    let a = playing()
+    a.sel = [a.w.spawn(rules.U_GUARD, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 4.0)]
+    a.frame(16.0)
+    let x = a.cam_x
+    let y = a.cam_y
+    a.key(65)
+    a.input(E_DOWN, MAP_X + 80, MAP_Y + 40, 0, 0)
+    a.frame(16.0)
+    a.frame(16.0)
+    assert a.cam_x == x && a.cam_y == y
+    a.input(E_UP, MAP_X + 80, MAP_Y + 40, 0, 0)
+    a.input(E_DOWN, MAP_X + 80, MAP_Y + 40, 0, 0)
+    a.frame(16.0)
+    assert a.cam_x != x || a.cam_y != y
+}
+
+test "M mutes and brings the old volume back" {
+    let a = ready()
+    a.music = 3
+    a.sound = 0
+    a.key(77)
+    assert a.muted
+    a.key(77)
+    assert !a.muted && a.music == 3 && a.sound == 0
+}
+
+test "the adviser moves on as the colony grows" {
+    let a = playing()
+    assert a.lesson == 0
+    for _ in 0i32..3 { let _ = a.w.spawn(rules.U_WORKER, 0, a.w.players[0].home_x + 3.0, a.w.players[0].home_y + 4.0) }
+    a.wait(1)
+    assert a.lesson == 1
+    a.w.players[0].mined = 200
+    let _ = a.w.erect(rules.building(rules.B_HOUSE), 0, a.w.players[0].home_x.to_i32() + 5, a.w.players[0].home_y.to_i32() - 1, true)
+    a.wait(1)
+    assert a.lesson == 3
+}
+
+test "sound stays finite and within range" {
+    let s = audio.Synth.new()
+    let out = Vec.filled<f32>(4096, 0.0f32)
+    for round in 0i32..80 {
+        s.mood(round / 40, 0.9, true)
+        s.play(round % 29, 1.0, -0.4, 1.1)
+        s.render(mut out)
+        for x in out { assert x > -1.5 && x < 1.5 }
+    }
+}

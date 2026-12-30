@@ -155,7 +155,7 @@ pub fn World.price(w: World, owner: i32, kind: i32) -> [i32; 4] {
 
 pub fn World.tech_price(w: World, owner: i32, t: i32) -> [i32; 4] {
     let c = rules.tech(t)
-    let k: i32 = if t <= rules.T_AGE4 && w.players[owner.to_u64()].civ == rules.BUND { 85 } else { 100 }
+    let k: i32 = if t <= rules.T_AGE4 && w.players[owner.to_u64()].civ == rules.BUND { 90 } else { 100 }
     [c.food * k / 100, c.wood * k / 100, 0, c.ichor * k / 100]
 }
 

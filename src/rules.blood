@@ -149,7 +149,7 @@ pub fn def(kind: i32) -> Def {
         7 => Def { hp: 60, parmor: 6, wood: 160, ichor: 135, pop: 2, secs: 30, speed: 1.4, radius: 0.45, sight: 8, dmg: 34, cd: 150, range: 7.5, bonus_vs: STRUCTURE, bonus: 40, splash: 1.2, class: SIEGE, shot: P_SHELL, age: 2 }
         8 => Def { hp: 115, armor: 4, parmor: 3, food: 70, ichor: 50, pop: 1, secs: 16, speed: 2.0, radius: 0.27, dmg: 12, cd: 30, range: 0.7, bonus_vs: STRUCTURE, bonus: 4, age: 2 }
         9 => Def { hp: 68, parmor: 1, wood: 50, ichor: 65, pop: 1, secs: 18, speed: 3.6, radius: 0.32, sight: 8, dmg: 6, cd: 36, range: 4.0, class: MOUNTED, shot: P_BOLT, age: 2 }
-        10 => Def { hp: 46, parmor: 1, wood: 40, ichor: 60, pop: 1, secs: 18, speed: 2.2, radius: 0.24, sight: 9, dmg: 11, cd: 58, range: 6.6, class: SHOOTER, shot: P_RAIL, age: 2 }
+        10 => Def { hp: 46, parmor: 1, wood: 40, ichor: 60, pop: 1, secs: 18, speed: 2.2, radius: 0.24, sight: 9, dmg: 10, cd: 60, range: 6.2, class: SHOOTER, shot: P_RAIL, age: 2 }
         // Buildings
         11 => Def { hp: 2000, armor: 3, parmor: 9, wood: 275, ore: 100, pop: 5, secs: 75, size: 4, sight: 9, dmg: 6, cd: 34, range: 6.0, class: STRUCTURE, shot: P_BOLT }
         12 => Def { hp: 500, armor: 2, parmor: 8, wood: 30, pop: 5, secs: 12, size: 2, sight: 3, class: STRUCTURE }
@@ -157,16 +157,16 @@ pub fn def(kind: i32) -> Def {
         14 => Def { hp: 600, armor: 2, parmor: 8, wood: 100, secs: 16, size: 2, sight: 5, class: STRUCTURE }
         15 => Def { hp: 600, armor: 2, parmor: 8, wood: 100, secs: 16, size: 2, sight: 5, class: STRUCTURE }
         16 => Def { hp: 240, parmor: 6, wood: 60, secs: 8, size: 3, sight: 2, class: STRUCTURE }
-        17 => Def { hp: 1200, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE }
-        18 => Def { hp: 1100, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 1 }
-        19 => Def { hp: 1100, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 1 }
-        20 => Def { hp: 1000, armor: 3, parmor: 9, wood: 150, secs: 24, size: 3, class: STRUCTURE, age: 1 }
-        21 => Def { hp: 1100, armor: 3, parmor: 9, wood: 200, secs: 28, size: 3, class: STRUCTURE, age: 2 }
+        17 => Def { hp: 1200, armor: 2, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE }
+        18 => Def { hp: 1100, armor: 2, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 1 }
+        19 => Def { hp: 1100, armor: 2, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 1 }
+        20 => Def { hp: 1000, armor: 2, parmor: 9, wood: 150, secs: 24, size: 3, class: STRUCTURE, age: 1 }
+        21 => Def { hp: 1100, armor: 2, parmor: 9, wood: 200, secs: 28, size: 3, class: STRUCTURE, age: 2 }
         22 => Def { hp: 700, armor: 3, parmor: 10, wood: 50, ore: 110, secs: 28, size: 1, sight: 9, dmg: 6, cd: 38, range: 7.0, class: STRUCTURE, shot: P_BOLT, age: 1 }
         23 => Def { hp: 900, armor: 5, parmor: 12, ore: 6, secs: 5, size: 1, sight: 2, class: STRUCTURE, age: 1 }
         24 => Def { hp: 1100, armor: 5, parmor: 12, ore: 30, secs: 14, size: 1, sight: 4, class: STRUCTURE, age: 1 }
         25 => Def { hp: 2600, armor: 5, parmor: 12, ore: 600, pop: 15, secs: 90, size: 4, sight: 10, dmg: 11, cd: 22, range: 8.0, class: STRUCTURE, shot: P_BOLT, age: 2 }
-        26 => Def { hp: 1000, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 2 }
+        26 => Def { hp: 1000, armor: 2, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 2 }
         // Wildlife
         27 => Def { hp: 28, speed: 1.6, radius: 0.3, sight: 4 }
         28 => Def { hp: 50, speed: 3.0, radius: 0.28, sight: 5, dmg: 6, cd: 30, range: 0.6 }
@@ -277,9 +277,9 @@ pub fn civ_name(c: i32) -> str { match c { 0 => "Eiserne Synode", 1 => "Freie Dr
 
 pub fn civ_text(c: i32) -> str {
     match c {
-        0 => "Kirchenstaat der Sternfahrer. Infanterie mit 15 % mehr Leben, Mauern und Türme 25 % billiger. Elite: der schwer gepanzerte Templer."
-        1 => "Clans der Gürtelschürfer. Siedler tragen 3 mehr je Gang, Späher und Schreiter 15 % billiger. Elite: das Skiff, ein Schütze auf Gleiter."
-        _ => "Offiziere der alten Flotte. Schützen schießen 1 Feld weiter, Zeitalter 15 % billiger. Elite: der Arkusschütze mit enormer Reichweite."
+        0 => "Kirchenstaat der Sternfahrer. Infanterie mit 25 % mehr Leben, Mauern und Türme 25 % billiger. Elite: der schwer gepanzerte Templer."
+        1 => "Clans der Gürtelschürfer. Siedler laufen 10 % schneller und tragen 3 mehr, Späher und Schreiter 15 % billiger. Elite: das Skiff, ein Schütze auf Gleiter."
+        _ => "Offiziere der alten Flotte. Schützen schießen weiter, Zeitalter 10 % billiger. Elite: der Arkusschütze mit enormer Reichweite."
     }
 }
 

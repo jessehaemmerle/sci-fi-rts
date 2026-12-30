@@ -233,7 +233,7 @@ pub fn World.max_hp(w: World, owner: i32, kind: i32) -> i32 {
     if owner >= WILD || !rules.is_unit(kind) { return d.hp }
     let q = w.players[owner.to_u64()]
     if kind == rules.U_WORKER { return d.hp + (if q.techs[rules.T_VEST.to_u64()] { 15 } else { 0 }) }
-    if q.civ == rules.SYNODE && d.class == rules.INFANTRY { d.hp * 115 / 100 } else { d.hp }
+    if q.civ == rules.SYNODE && d.class == rules.INFANTRY { d.hp * 125 / 100 } else { d.hp }
 }
 
 pub fn World.spawn(mut w: World, kind: i32, owner: i32, x: f32, y: f32) -> u32 {

@@ -77,7 +77,9 @@ fn World.travel(mut w: World, i: u64, goal: (i32, i32, i32, i32), reach: i32, ex
 pub fn World.speed_of(w: World, i: u64) -> f32 {
     let e = w.ents[i]
     let v = rules.def(e.kind).speed
-    if e.kind == rules.U_WORKER && e.owner < WILD && w.players[e.owner.to_u64()].techs[rules.T_CART.to_u64()] { v * 1.1 } else { v }
+    if e.kind != rules.U_WORKER || e.owner >= WILD { return v }
+    let q = w.players[e.owner.to_u64()]
+    v * (if q.techs[rules.T_CART.to_u64()] { 1.1 } else { 1.0 }) * (if q.civ == rules.DRIFT { 1.1 } else { 1.0 })
 }
 
 fn World.glide(mut w: World, i: u64, gx: f32, gy: f32, step: f32) {
@@ -262,7 +264,7 @@ pub fn World.can_hit(w: World, i: u64, t: u64) -> bool { rules.def(w.ents[i].kin
 pub fn World.range_of(w: World, i: u64) -> f32 {
     let e = w.ents[i]
     let d = rules.def(e.kind)
-    if e.owner < WILD && d.class == rules.SHOOTER && w.players[e.owner.to_u64()].civ == rules.BUND { d.range + 1.0 } else { d.range }
+    if e.owner < WILD && e.kind == rules.U_ARCHER && w.players[e.owner.to_u64()].civ == rules.BUND { d.range + 0.6 } else { d.range }
 }
 
 /// Picks the best enemy within `far` tiles, or none.
@@ -576,7 +578,7 @@ fn World.gather(mut w: World, i: u64) {
 
 /// What a computer player earns from a delivery, in percent.
 fn World.yield_of(w: World, p: u64) -> i32 {
-    if w.players[p].human { 100 } else { match w.players[p].level { 0 => 70, 1 => 100, _ => 125 } }
+    if w.players[p].human { 100 } else { match w.players[p].level { 0 => 80, 1 => 100, _ => 125 } }
 }
 
 fn World.haul(mut w: World, i: u64) {
