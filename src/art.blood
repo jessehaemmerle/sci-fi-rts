@@ -32,10 +32,12 @@ pub struct Model {
     pub up: i32
     pub down: i32
     pub shadow: bool
+    /// Enlarges the whole model around its ground point.
+    pub zoom: f32
 }
 
 pub fn Model.new(half: i32, up: i32, down: i32) -> Model {
-    Model { prims: [], carves: [], blend: 0.0, half, up, down, shadow: true }
+    Model { prims: [], carves: [], blend: 0.0, half, up, down, shadow: true, zoom: 1.0 }
 }
 
 fn Model.add(mut m: Model, shape: Shape, mat: i32, c: (f32, f32, f32), a: (f32, f32, f32), r: f32, r2: f32) {
@@ -143,7 +145,10 @@ fn Prim.dist(p: Prim, x0: f32, y0: f32, z0: f32) -> f32 {
     }
 }
 
-fn Model.dist(m: Model, x: f32, y: f32, z: f32) -> f32 {
+fn Model.dist(m: Model, x0: f32, y0: f32, z0: f32) -> f32 {
+    let x = x0 / m.zoom
+    let y = y0 / m.zoom
+    let z = z0 / m.zoom
     let best: f32 = 9.0
     for i in 0..m.prims.len() {
         let d = m.prims[i].dist(x, y, z)
@@ -155,10 +160,13 @@ fn Model.dist(m: Model, x: f32, y: f32, z: f32) -> f32 {
         }
     }
     for i in 0..m.carves.len() { best = std.f32.max(best, -m.carves[i].dist(x, y, z)) }
-    best
+    best * m.zoom
 }
 
-fn Model.mat_at(m: Model, x: f32, y: f32, z: f32) -> i32 {
+fn Model.mat_at(m: Model, x0: f32, y0: f32, z0: f32) -> i32 {
+    let x = x0 / m.zoom
+    let y = y0 / m.zoom
+    let z = z0 / m.zoom
     let best: f32 = 9.0
     let mat: i32 = 2
     for i in 0..m.prims.len() {
@@ -166,14 +174,14 @@ fn Model.mat_at(m: Model, x: f32, y: f32, z: f32) -> i32 {
         if d < best { best = d; mat = m.prims[i].mat }
     }
     for i in 0..m.carves.len() {
-        if mat != VEIN && m.carves[i].dist(x, y, z) < 0.05 { mat = m.carves[i].mat }
+        if m.carves[i].dist(x, y, z) < 0.05 { mat = m.carves[i].mat }
     }
     mat
 }
 
 /// Materials that glow keep their brightness in shade.
 fn emissive(mat: i32) -> bool {
-    mat == gfx.R_FIRE || mat == gfx.R_VEIN || mat == gfx.R_LIQUID || mat == gfx.R_MARK || mat == gfx.R_WHITE
+    mat == gfx.R_FIRE || mat == gfx.R_LIQUID
 }
 
 // Direction to the light: from the upper left of the screen.

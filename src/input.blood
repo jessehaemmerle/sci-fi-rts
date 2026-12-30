@@ -29,11 +29,15 @@ const A_BUILD: i32 = 5
 const A_TRAIN: i32 = 6
 const A_RESEARCH: i32 = 7
 const A_CANCEL: i32 = 8
-const A_POWER: i32 = 9
+const A_MENU: i32 = 9
+const A_BACK: i32 = 10
 
 /// Hotkeys of the ten command slots, in card order.
 const SLOT_KEYS: [i32; 10] = [81, 87, 69, 82, 84, 65, 83, 68, 70, 71]
 const SLOT_NAMES: [str; 10] = ["Q", "W", "E", "R", "T", "A", "S", "D", "F", "G"]
+
+/// The two pages of the building list: economy and military. -1 leaves a slot empty.
+const PAGES: [[i32; 9]; 2] = [[1, 2, 3, 4, 5, 0, 15, -1, -1], [6, 7, 8, 9, 10, 11, 12, 13, 14]]
 
 @derive(Copy)
 struct Cmd { act: i32 = 0, arg: i32 = 0, why: i32 = 0 }
@@ -65,7 +69,7 @@ pub fn App.input(mut a: App, kind: i32, x: i32, y: i32, code: i32, mods: i32) {
         5 => a.pan = false
         6 => a.key(code)
         7 => { if code >= 37 && code <= 40 { a.arrows[(code - 37).to_u64()] = false } }
-        8 => { a.arrows = [false, false, false, false]; a.pan = false; a.held = false; a.drag = false; a.slide = false; a.armed = false }
+        8 => { a.arrows = [false, false, false, false]; a.pan = false; a.held = false; a.drag = false; a.slide = false; a.armed = false; a.walling = false }
         9 => a.away = true
         _ => {}
     }
@@ -79,7 +83,7 @@ fn App.key(mut a: App, code: i32) {
         return
     }
     if code == K_ESC {
-        if a.paused { a.paused = false } else if a.mode != M_NONE { a.mode = M_NONE } else { a.paused = true }
+        if a.paused { a.paused = false } else if a.walling { a.walling = false } else if a.mode != M_NONE { a.mode = M_NONE } else if a.menu != 0 { a.menu = 0 } else { a.paused = true }
         return
     }
     if code == 80 { a.paused = !a.paused; return }
@@ -88,18 +92,29 @@ fn App.key(mut a: App, code: i32) {
     if code >= 48 && code <= 57 { a.digit(code - 48); return }
     if code == K_SPACE { a.look_at(a.alert_x, a.alert_y); return }
     if code == K_TAB { a.next_idle(); return }
-    if code == 86 { a.run_cmd(Cmd { act: A_POWER, why: a.w.power_state(0) }); return }
     if code == 72 { a.lessons = !a.lessons; return }
-    if code == K_DELETE { a.run_cmd(Cmd { act: A_CANCEL }); return }
-    // Home: the main building.
+    if code == K_DELETE { a.remove(); return }
+    // Home: the colony centre.
     if code == 66 {
         for i in 0..a.w.ents.len() {
             let e = a.w.ents[i]
-            if e.live && e.owner == 0 && rules.building_role(e.kind) == rules.B_HQ { a.sel = [a.w.ref_of(i)]; a.look_at(e.x, e.y); return }
+            if e.live && e.owner == 0 && rules.building_role(e.kind) == rules.B_HQ { a.sel = [a.w.ref_of(i)]; a.menu = 0; a.look_at(e.x, e.y); return }
         }
     }
     let card = a.card()
     for s in 0..10 { if SLOT_KEYS[s] == code && card[s].act != A_NONE { a.run_cmd(card[s]); return } }
+}
+
+/// Delete: cancels the last job or the site; an idle building of one's own is pulled down.
+fn App.remove(mut a: App) {
+    if !a.own_selection() { return }
+    let .Some(i) = a.w.find(a.sel[0]) else { return }
+    let e = a.w.ents[i]
+    if !rules.is_building(e.kind) { return }
+    if !e.done || a.w.queues[i].len() > 0 { a.w.cancel(a.sel[0]) } else {
+        for r in a.sel.clone() { a.w.demolish(r) }
+    }
+    a.beep(audio.CLICK)
 }
 
 /// Control groups: Ctrl or Shift sets, a tap selects, a double tap jumps there.
@@ -117,6 +132,7 @@ fn App.digit(mut a: App, n: i32) {
     a.last_digit_at = a.t
     a.sel = live.clone()
     a.mode = M_NONE
+    a.menu = 0
     if again && a.w.find(live[0]) is .Some(i) { a.look_at(a.w.ents[i].x, a.w.ents[i].y) }
 }
 
@@ -153,77 +169,94 @@ fn App.lead(a: App) -> i32 {
     a.w.ents[i].kind
 }
 
+fn App.tech_cmd(a: App, t: i32) -> Cmd { Cmd { act: A_RESEARCH, arg: t, why: a.w.tech_state(0, t) } }
+
+/// The first technology of a chain of three that is not known yet, or an empty slot.
+fn App.chain(a: App, first: i32) -> Cmd {
+    for t in first..first + 3 { if !a.w.players[0].techs[t.to_u64()] { return a.tech_cmd(t) } }
+    Cmd {}
+}
+
+fn App.build_cmd(a: App, role: i32) -> Cmd {
+    let may = a.w.may_build(0, role)
+    Cmd { act: A_BUILD, arg: role, why: if may != sim.OK { may } else { a.w.afford(0, a.w.price(0, rules.building(role))) } }
+}
+
+fn App.train_cmd(a: App, kind: i32) -> Cmd { Cmd { act: A_TRAIN, arg: kind, why: a.train_state(kind) } }
+
 /// What the ten command slots do for the current selection.
 fn App.card(a: App) -> [Cmd; 10] {
     let c: [Cmd; 10] = [Cmd {}, Cmd {}, Cmd {}, Cmd {}, Cmd {}, Cmd {}, Cmd {}, Cmd {}, Cmd {}, Cmd {}]
     let kind = a.lead()
     if kind < 0 { return c }
-    let f = a.w.players[0].faction
+    let me = a.w.players[0]
     let role = rules.building_role(kind)
     if role >= 0 {
         let .Some(i) = a.w.find(a.sel[0]) else { return c }
         if a.w.ents[i].done {
-            for u in 0i32..7 {
-                if rules.trained_at(u) != role { continue }
-                let slot: u64 = match u { 0 | 1 | 4 | 6 => 0, 2 | 5 => 1, _ => 2 }
-                c[slot] = Cmd { act: A_TRAIN, arg: u, why: a.train_state(u) }
-            }
-            if role == rules.B_TECH {
-                c[0] = Cmd { act: A_RESEARCH, arg: sim.R_WEAPON, why: a.research_state(sim.R_WEAPON) }
-                c[1] = Cmd { act: A_RESEARCH, arg: sim.R_ARMOR, why: a.research_state(sim.R_ARMOR) }
-                c[4] = Cmd { act: A_POWER, why: a.w.power_state(0) }
+            match role {
+                0 => {
+                    c[0] = a.train_cmd(rules.U_WORKER)
+                    if me.age < 3 { c[1] = a.tech_cmd(me.age) }
+                    if !me.techs[rules.T_VEST.to_u64()] { c[2] = a.tech_cmd(rules.T_VEST) }
+                    if !me.techs[rules.T_CART.to_u64()] { c[3] = a.tech_cmd(rules.T_CART) }
+                }
+                2 => { if !me.techs[rules.T_PLOUGH.to_u64()] { c[0] = a.tech_cmd(rules.T_PLOUGH) } }
+                3 => { if !me.techs[rules.T_SAW.to_u64()] { c[0] = a.tech_cmd(rules.T_SAW) } }
+                4 => { if !me.techs[rules.T_DRILL.to_u64()] { c[0] = a.tech_cmd(rules.T_DRILL) } }
+                6 => { c[0] = a.train_cmd(rules.U_GUARD); c[1] = a.train_cmd(rules.U_LANCER) }
+                7 => c[0] = a.train_cmd(rules.U_ARCHER)
+                8 => { c[0] = a.train_cmd(rules.U_SCOUT); c[1] = a.train_cmd(rules.U_KNIGHT) }
+                9 => { c[0] = a.chain(rules.T_WEAPON); c[1] = a.chain(rules.T_ARMOR) }
+                10 => { c[0] = a.train_cmd(rules.U_RAM); c[1] = a.train_cmd(rules.U_THROWER) }
+                14 => c[0] = a.train_cmd(rules.U_UNIQUE + me.civ)
+                _ => {}
             }
         }
         if !a.w.ents[i].done || a.w.queues[i].len() > 0 { c[9] = Cmd { act: A_CANCEL } }
         return c
     }
-    c[5] = Cmd { act: A_ATTACK }
-    c[6] = Cmd { act: A_STOP }
     if rules.is_worker(kind) {
-        for r in 0i32..8 {
-            let d = rules.def(rules.building(f, r))
-            let why = if !a.w.has(0, rules.building_needs(r)) { sim.NO_TECH } else { a.wallet(d.ichor, d.mark) }
-            c[(if r < 5 { r } else { r + 2 }).to_u64()] = Cmd { act: A_BUILD, arg: r, why }
+        if a.menu == 0 {
+            c[0] = Cmd { act: A_MENU, arg: 1 }
+            c[1] = Cmd { act: A_MENU, arg: 2 }
+            c[5] = Cmd { act: A_ATTACK }
+            c[6] = Cmd { act: A_STOP }
+            return c
         }
+        let page = PAGES[(a.menu - 1).to_u64()]
+        for k in 0..9u64 { if page[k] >= 0 { c[k] = a.build_cmd(page[k]) } }
+        c[9] = Cmd { act: A_BACK }
         return c
     }
+    c[5] = Cmd { act: A_ATTACK }
+    c[6] = Cmd { act: A_STOP }
     c[7] = Cmd { act: A_HOLD }
     c[8] = Cmd { act: A_PATROL }
-    if a.w.has(0, rules.B_TECH) { c[4] = Cmd { act: A_POWER, why: a.w.power_state(0) } }
     c
 }
 
-fn App.wallet(a: App, ichor: i32, mark: i32) -> i32 {
+fn App.train_state(a: App, kind: i32) -> i32 {
     let p = a.w.players[0]
-    if p.ichor < ichor { sim.NO_ICHOR } else if p.mark < mark { sim.NO_MARK } else { sim.OK }
-}
-
-fn App.train_state(a: App, role: i32) -> i32 {
-    let p = a.w.players[0]
-    if !a.w.has(0, rules.unit_needs(role)) { return sim.NO_TECH }
-    let d = rules.def(rules.unit(p.faction, role))
-    let m = a.wallet(d.ichor, d.mark)
-    if m != sim.OK { m } else if p.used + d.supply > p.cap { sim.NO_SUPPLY } else { sim.OK }
-}
-
-fn App.research_state(a: App, what: i32) -> i32 {
-    let p = a.w.players[0]
-    let level = if what == sim.R_WEAPON { p.weapon } else { p.armor }
-    if level >= 2 { return sim.NOT_READY }
-    for i in 0..a.w.ents.len() { if a.w.ents[i].live && a.w.ents[i].owner == 0 { for q in a.w.queues[i] { if q == what { return sim.QUEUE_FULL } } } }
-    let cost = sim.research_cost(level)
-    a.wallet(cost, cost)
+    let d = rules.def(kind)
+    if p.age < d.age { return sim.NO_AGE }
+    let m = a.w.afford(0, a.w.price(0, kind))
+    if m != sim.OK { m } else if p.used + d.pop > p.cap { sim.NO_ROOM } else { sim.OK }
 }
 
 /// Explains a refusal and plays the refusal sound.
 fn App.refuse(mut a: App, why: i32) {
     let text: str = match why {
-        1 => "Nicht genug Ichor"
-        2 => "Nicht genug Mark"
-        3 => if a.w.players[0].cap >= rules.SUPPLY_MAX { "Versorgungslimit erreicht" } else if a.w.players[0].faction == 0 { "Mehr Versorgung nötig: Baue einen Schrein" } else { "Mehr Versorgung nötig: Baue eine Wohntonne" }
-        4 => "Voraussetzung fehlt"
-        5 => "Hier kann nicht gebaut werden"
-        6 => "Warteschlange ist voll"
+        1 => "Nicht genug Nahrung"
+        2 => "Nicht genug Holz"
+        3 => "Nicht genug Erz"
+        4 => "Nicht genug Ichor"
+        5 => if a.w.players[0].cap >= rules.POP_MAX { "Bevölkerungsgrenze erreicht" } else { "Mehr Wohnraum nötig: Baue ein Wohnmodul" }
+        6 => "Die Vorstufe fehlt noch"
+        7 => "Hier kann nicht gebaut werden"
+        8 => "Schon in Arbeit oder Warteschlange voll"
+        10 => "Erst in einem späteren Zeitalter verfügbar"
+        11 => "Für den Aufstieg fehlen zwei Gebäude dieses Zeitalters"
         _ => "Noch nicht bereit"
     }
     a.say(text, gfx.R_FIRE)
@@ -238,7 +271,7 @@ fn App.run_cmd(mut a: App, c: Cmd) {
         2 => { a.w.order_stop(sel, false); a.beep(audio.CLICK) }
         3 => { a.w.order_stop(sel, true); a.beep(audio.CLICK) }
         4 => { a.mode = M_PATROL; a.beep(audio.CLICK) }
-        5 => { a.mode = M_BUILD; a.mode_arg = c.arg; a.beep(audio.CLICK) }
+        5 => { a.mode = M_BUILD; a.mode_arg = c.arg; a.walling = false; a.beep(audio.CLICK) }
         6 => {
             // The least busy of the selected buildings takes the job.
             let best: u32 = 0
@@ -249,14 +282,15 @@ fn App.run_cmd(mut a: App, c: Cmd) {
             }
             let n: i32 = if a.shift { 5 } else { 1 }
             for k in 0i32..n {
-                let answer = a.w.train(best, rules.unit(a.w.players[0].faction, c.arg))
+                let answer = a.w.train(best, c.arg)
                 if answer != sim.OK { if k == 0 { a.refuse(answer) }; break }
                 if k == 0 { a.beep(audio.CLICK) }
             }
         }
         7 => { let answer = a.w.research(sel[0], c.arg); if answer != sim.OK { a.refuse(answer) } else { a.beep(audio.CLICK) } }
         8 => { if sel.len() > 0 && a.own_selection() { a.w.cancel(sel[0]); a.beep(audio.CLICK) } }
-        9 => { a.mode = M_POWER; a.beep(audio.CLICK) }
+        9 => { a.menu = c.arg; a.beep(audio.CLICK) }
+        10 => { a.menu = 0; a.mode = M_NONE; a.beep(audio.CLICK) }
         _ => {}
     }
 }
@@ -265,6 +299,14 @@ fn in_view(y: i32) -> bool { y >= TOP && y < BOTTOM }
 
 /// Left button down on the battlefield or the minimap.
 fn App.press(mut a: App) {
+    // A wall starts where the button goes down and ends where it comes up.
+    if a.mode == M_BUILD && a.mode_arg == rules.B_WALL && !a.on_panel() && a.on_map().is_none() {
+        let (x, y) = a.unproject(a.mx, a.my)
+        a.walling = true
+        a.wall_x = std.f32.floor(x).to_i32()
+        a.wall_y = std.f32.floor(y).to_i32()
+        return
+    }
     // A first finger may be the start of a two-finger pan, so commands wait until it lifts.
     if a.touch && a.mode != M_NONE && !a.on_panel() { a.armed = true; return }
     a.strike()
@@ -287,26 +329,34 @@ fn App.strike(mut a: App) {
     a.drag_y = a.my
 }
 
-fn App.place(mut a: App) {
-    let kind = rules.building(a.w.players[0].faction, a.mode_arg)
-    let (x, y) = a.place_at(kind)
+/// The selected settlers.
+fn App.crew(a: App) -> Vec<u32> {
     let crew: Vec<u32> = []
     for r in a.sel { if a.w.find(r) is .Some(i) { if rules.is_worker(a.w.ents[i].kind) && a.w.ents[i].owner == 0 { crew.push(r) } } }
+    crew
+}
+
+fn App.place(mut a: App) {
+    let kind = rules.building(a.mode_arg)
+    let (x, y) = a.place_at(kind)
+    let crew = a.crew()
     if crew.len() == 0 { a.mode = M_NONE; return }
-    // One worker is enough unless the player asks for the whole crew with Ctrl.
-    let one: Vec<u32> = []
-    let best: f32 = 9999.0
-    for r in crew {
-        let .Some(i) = a.w.find(r) else { continue }
-        let e = a.w.ents[i]
-        let d = sim.dist(e.x, e.y, x.to_f32(), y.to_f32()) + (if e.order == sim.O_BUILD { 50.0 } else { 0.0 })
-        if d < best { best = d; one = [r] }
-    }
-    let team = if a.ctrl { crew } else { one }
-    let answer = if a.known_ground(x, y, rules.def(kind).size) { a.w.build(0, team, a.mode_arg, x, y) } else { sim.BAD_PLACE }
+    let answer = if a.known_ground(x, y, rules.def(kind).size) { a.w.build(0, crew, a.mode_arg, x, y) } else { sim.BAD_PLACE }
     if answer != sim.OK { a.refuse(answer); if answer != sim.BAD_PLACE { a.mode = M_NONE }; return }
     a.drain()
-    if !a.shift { a.mode = M_NONE }
+    if !a.shift { a.mode = M_NONE; a.menu = 0 }
+}
+
+fn App.place_wall(mut a: App) {
+    a.walling = false
+    let crew = a.crew()
+    if crew.len() == 0 { a.mode = M_NONE; return }
+    let known: Vec<(i32, i32)> = []
+    for t in a.wall_tiles() { if a.known_ground(t.0, t.1, 1) { known.push(t) } }
+    let n = a.w.build_wall(0, crew, known)
+    if n == 0 { a.refuse(if a.w.afford(0, a.w.price(0, rules.building(rules.B_WALL))) != sim.OK { sim.NO_ORE } else { sim.BAD_PLACE }); return }
+    a.drain()
+    if !a.shift { a.mode = M_NONE; a.menu = 0 }
 }
 
 /// Carries out the armed command at a point.
@@ -323,9 +373,6 @@ fn App.aim(mut a: App, x: f32, y: f32) {
         a.w.order_move(sel, sim.O_PATROL, x, y)
         a.mark(x, y, gfx.R_TEAL)
         a.yes(false)
-    } else if a.mode == M_POWER {
-        let answer = a.w.power(0, x, y)
-        if answer != sim.OK { a.refuse(answer) } else { a.drain() }
     }
     if !a.shift { a.mode = M_NONE }
 }
@@ -337,12 +384,14 @@ fn App.mark(mut a: App, x: f32, y: f32, ramp: i32) {
 /// Units acknowledge an order.
 fn App.yes(mut a: App, angry: bool) {
     let kind = a.lead()
-    if kind < 0 || kind >= rules.BUILDINGS { return }
-    let pitch: f32 = match rules.unit_role(kind) { 0 => 1.15, 4 | 5 => 0.7, 6 => 1.35, 3 => 1.1, _ => 0.92 } + a.rnd() * 0.12
-    a.syn.play(if angry { if kind < 7 { audio.WAR_S } else { audio.WAR_D } } else if kind < 7 { audio.YES_S } else { audio.YES_D }, 0.42, 0.0, pitch)
+    if kind < 0 || !rules.is_unit(kind) { return }
+    let pitch: f32 = match kind { 0 => 1.2, 5 | 6 | 7 => 0.7, 4 | 9 => 1.3, 8 => 0.8, _ => 0.95 } + a.rnd() * 0.12
+    let drift = a.civ == 1
+    a.syn.play(if angry { if drift { audio.WAR_D } else { audio.WAR_S } } else if drift { audio.YES_D } else { audio.YES_S }, 0.42, 0.0, pitch)
 }
 
 fn App.release(mut a: App) {
+    if a.walling { a.place_wall(); return }
     if a.armed { a.armed = false; if a.mode != M_NONE { a.strike() }; a.slide = false; return }
     if !a.drag { return }
     a.drag = false
@@ -360,13 +409,14 @@ fn App.select_box(mut a: App) {
     for i in 0..a.w.ents.len() {
         let e = a.w.ents[i]
         if !e.live || e.owner != 0 || rules.is_building(e.kind) { continue }
-        let (sx, sy) = a.project(e.x, e.y, if rules.def(e.kind).air { 1.7 } else { 0.4 })
+        let (sx, sy) = a.project(e.x, e.y, 0.3)
         if sx < x0 - 4 || sx > x1 + 4 || sy < y0 - 4 || sy > y1 + 6 { continue }
         if rules.is_worker(e.kind) { crew.push(a.w.ref_of(i)) } else { army.push(a.w.ref_of(i)) }
     }
-    // Soldiers first: a box over the base should not send miners to war.
+    // Soldiers first: a box over the colony should not send settlers to war.
     let hit = if army.len() > 0 { army } else { crew }
     if hit.len() == 0 { if !a.shift { a.sel.clear() }; return }
+    a.menu = 0
     if a.shift && a.own_selection() { for r in hit { a.add(r) } } else { a.sel = hit }
     a.sort_selection()
     a.yes(false)
@@ -382,8 +432,7 @@ fn App.sort_selection(mut a: App) {
     let keys: Vec<u64> = []
     for r in a.sel {
         let .Some(i) = a.w.find(r) else { continue }
-        let k = a.w.ents[i].kind
-        keys.push((99 - (if rules.is_worker(k) { 0 } else { rules.unit_role(k) + 1 })).to_u64() << 32 | r.to_u64())
+        keys.push((99 - a.w.ents[i].kind).to_u64() << 32 | r.to_u64())
     }
     std.slice.sort_unstable<u64>(mut keys)
     a.sel.clear()
@@ -395,6 +444,7 @@ fn App.select_point(mut a: App) {
     let .Some(i) = hit else { if !a.shift { a.sel.clear() }; return }
     let r = a.w.ref_of(i)
     let e = a.w.ents[i]
+    a.menu = 0
     let twice = a.last_pick == r && a.t - a.last_click < 0.4
     a.last_pick = r
     a.last_click = a.t
@@ -435,11 +485,13 @@ fn App.pick(a: App, mx: i32, my: i32) -> Option<u64> {
         let d = rules.def(e.kind)
         if rules.is_building(e.kind) {
             let h = d.size.to_f32() * 0.5
-            let on = std.f32.abs(gx - e.x) <= h && std.f32.abs(gy - e.y) <= h || std.f32.abs(hx - e.x) <= h && std.f32.abs(hy - e.y) <= h
+            // Tall buildings are also hit a little above their footprint; fields are flat.
+            let tall = rules.building_role(e.kind) != rules.B_FARM
+            let on = std.f32.abs(gx - e.x) <= h && std.f32.abs(gy - e.y) <= h || tall && std.f32.abs(hx - e.x) <= h && std.f32.abs(hy - e.y) <= h
             if on && best > 5000 { best = 5000; hit = .Some(i) }
             continue
         }
-        let (sx, sy) = a.project(e.x, e.y, if d.air { 1.75 } else { 0.4 })
+        let (sx, sy) = a.project(e.x, e.y, 0.3)
         let r = (d.radius * 22.0).to_i32() + 5
         let dx = sx - mx
         let dy = sy - my
@@ -448,45 +500,59 @@ fn App.pick(a: App, mx: i32, my: i32) -> Option<u64> {
     hit
 }
 
-/// Right click: whatever makes sense there.
+/// The resource tile under the pointer. Trees stand tall, so tiles a bit further down the screen count too.
+fn App.res_spot(a: App) -> Option<(i32, i32)> {
+    for k in 0i32..4 {
+        let (fx, fy) = a.unproject(a.mx, a.my + k * 7)
+        let x = std.f32.floor(fx).to_i32()
+        let y = std.f32.floor(fy).to_i32()
+        if a.w.res_at(x, y) >= 0 && a.w.vis[sim.at(x, y)] > 0 { return .Some((x, y)) }
+    }
+    .None
+}
+
+/// Right click: the order that fits what is under the pointer.
 fn App.right(mut a: App) {
+    if a.walling { a.walling = false; return }
     if a.mode != M_NONE { a.mode = M_NONE; return }
     if !a.own_selection() { return }
     let from_map = a.on_map()
     if from_map.is_none() && (!in_view(a.my) || a.over_widget()) { return }
     let (x, y) = from_map ?? a.unproject(a.mx, a.my)
     let sel = a.sel.clone()
-    let tx = std.num.clamp(x.to_i32(), 0, sim.N - 1)
-    let ty = std.num.clamp(y.to_i32(), 0, sim.N - 1)
-    // Crystals stand tall, so also try the tile a bit further down the screen.
-    let (lx, ly) = a.unproject(a.mx, a.my + 9)
-    let ux = lx.to_i32()
-    let uy = ly.to_i32()
-    let gem: Option<(i32, i32)> = if a.gem_at(tx, ty) { .Some((tx, ty)) } else if from_map.is_none() && a.gem_at(ux, uy) { .Some((ux, uy)) } else { .None }
+    let spot: Option<(i32, i32)> = if from_map.is_none() { a.res_spot() } else { .None }
     if rules.is_building(a.lead()) {
-        for r in sel { if gem is .Some(g) { a.w.set_rally(r, g.0.to_f32() + 0.5, g.1.to_f32() + 0.5) } else { a.w.set_rally(r, x, y) } }
-        a.mark(x, y, gfx.R_GREEN)
+        for r in sel { if spot is .Some(g) { a.w.set_rally(r, g.0.to_f32() + 0.5, g.1.to_f32() + 0.5) } else { a.w.set_rally(r, x, y) } }
+        a.mark(x, y, gfx.R_WHITE)
         a.beep(audio.CLICK)
         return
     }
     if from_map.is_none() && a.pick(a.mx, a.my) is .Some(t) {
         let e = a.w.ents[t]
         let r = a.w.ref_of(t)
-        if e.owner != 0 { a.w.order_attack(sel, r); a.mark(e.x, e.y, gfx.R_BLOOD); a.yes(true); return }
+        if e.owner != 0 {
+            a.w.order_attack(sel, r)
+            a.mark(e.x, e.y, if e.kind == rules.RELIC || e.kind == rules.GRAZER { gfx.R_GOLD } else { gfx.R_BLOOD })
+            a.yes(e.kind != rules.RELIC && e.kind != rules.GRAZER)
+            return
+        }
         if rules.is_building(e.kind) && rules.is_worker(a.lead()) {
-            if !e.done || e.hp < rules.def(e.kind).hp { a.w.order_build(sel, r); a.mark(e.x, e.y, gfx.R_GOLD); a.yes(false); return }
-            if rules.building_role(e.kind) == rules.B_HQ { a.w.order_return(sel); a.yes(false); return }
+            let role = rules.building_role(e.kind)
+            let carrier = false
+            for s in sel { if a.w.find(s) is .Some(i) { if a.w.ents[i].relic { carrier = true } } }
+            if !e.done || e.hp < rules.def(e.kind).hp && role != rules.B_FARM { a.w.order_build(sel, r); a.mark(e.x, e.y, gfx.R_GOLD); a.yes(false); return }
+            if role == rules.B_FARM { a.w.order_farm(sel, r); a.mark(e.x, e.y, gfx.R_GOLD); a.yes(false); return }
+            if role == rules.B_ARCHIVE && carrier { a.w.order_stow(sel, r); a.mark(e.x, e.y, gfx.R_GOLD); a.yes(false); return }
+            if role == rules.B_HQ || role == rules.B_SILO || role == rules.B_SAW || role == rules.B_MINE { a.w.order_return(sel); a.yes(false); return }
         }
     }
-    if gem is .Some(g) {
+    if spot is .Some(g) {
         a.w.order_gather(sel, g.0, g.1)
-        a.mark(g.0.to_f32() + 0.5, g.1.to_f32() + 0.5, gfx.R_LIQUID)
+        a.mark(g.0.to_f32() + 0.5, g.1.to_f32() + 0.5, gfx.R_GOLD)
         a.yes(false)
         return
     }
     a.w.order_move(sel, sim.O_MOVE, x, y)
-    a.mark(x, y, gfx.R_GREEN)
+    a.mark(x, y, gfx.R_WHITE)
     a.yes(false)
 }
-
-fn App.gem_at(a: App, x: i32, y: i32) -> bool { sim.inside(x, y) && a.w.tiles[sim.at(x, y)] == sim.T_CRYSTAL && a.w.vis[sim.at(x, y)] > 0 }

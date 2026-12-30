@@ -2,7 +2,6 @@ namespace ui
 
 /// Sets up a situation worth looking at.
 pub fn App.stage(mut a: App, scene: i32) {
-    let me = a.w.players[0].faction
     let x = a.w.players[0].home_x
     let y = a.w.players[0].home_y
     let sx: f32 = if x < 40.0 { 1.0 } else { -1.0 }
@@ -13,25 +12,44 @@ pub fn App.stage(mut a: App, scene: i32) {
         let q = a.w.players[1]
         let dx: f32 = if q.home_x < 40.0 { 1.0 } else { -1.0 }
         let dy: f32 = if q.home_y < 40.0 { 1.0 } else { -1.0 }
-        for k in 0i32..14 { let _ = a.w.spawn(rules.unit(me, rules.U_HEAVY), 0, q.home_x + dx * (4.0 + (k % 4).to_f32()), q.home_y + dy * (4.0 + (k / 4).to_f32())) }
+        for k in 0i32..16 { let _ = a.w.spawn(if k < 4 { rules.U_RAM } else { rules.U_KNIGHT }, 0, q.home_x + dx * (5.0 + (k % 4).to_f32()), q.home_y + dy * (5.0 + (k / 4).to_f32())) }
         a.look_at(q.home_x, q.home_y)
         return
     }
     if scene == 0 {
-        // A grown base.
-        for r in 1i32..8 { if a.w.site_for(0, r) is .Some(s) { let _ = a.w.erect(rules.building(me, r), 0, s.0, s.1, true) } }
-        for r in 0i32..3 { if a.w.site_for(0, rules.B_TURRET) is .Some(s) { let _ = a.w.erect(rules.building(me, if r == 2 { 3 } else { 7 }), 0, s.0, s.1, r != 1) } }
-        a.w.players[0].ichor = 2500
-        a.w.players[0].mark = 900
-    } else {
-        for r in 1i32..7 {
-            for k in 0i32..(if r < 4 { 5 } else { 2 }) {
-                let _ = a.w.spawn(rules.unit(me, r), 0, x + sx * (7.0 + r.to_f32() * 0.8), y + sy * (4.0 + k.to_f32() * 1.1))
-                let e = a.w.spawn(rules.unit(1 - me, r), 1, x + sx * (15.0 + r.to_f32()), y + sy * (5.0 + k.to_f32() * 1.1))
-                if a.w.find(e) is .Some(i) { a.w.send(i, sim.O_AMOVE, x, y) }
-            }
+        // A grown settlement in the third age.
+        a.w.players[0].res = [2500, 2500, 2500, 2500]
+        a.w.learn(0, 0)
+        a.w.learn(0, 1)
+        let spots: [(i32, i32, i32); 12] = [(1, 5, -2), (1, 5, 1), (6, -3, 5), (7, 4, 5), (9, -7, -3), (8, 8, -1), (11, 6, 9), (5, -2, 9), (15, -8, 4), (10, 1, 12), (12, 9, 4), (14, 11, 9)]
+        for k in 0..spots.len() {
+            let (role, dx, dy) = spots[k]
+            let kind = rules.building(role)
+            let tx = (x + sx * dx.to_f32()).to_i32()
+            let ty = (y + sy * dy.to_f32()).to_i32()
+            if a.w.can_place(kind, tx, ty) { let _ = a.w.erect(kind, 0, tx, ty, true) }
         }
-        for k in 0i32..6 { let e = a.w.spawn(30 + k % 4, sim.BODY, x + sx * (12.0 + k.to_f32()), y + sy * 14.0); if a.w.find(e) is .Some(i) { a.w.send(i, sim.O_AMOVE, x, y) } }
-        a.look_at(x + sx * 10.0, y + sy * 7.0)
+        for k in 0i32..9 {
+            let kind = rules.building(rules.B_WALL)
+            let tx = (x + sx * 13.0).to_i32()
+            let ty = (y + sy * (k - 2).to_f32()).to_i32()
+            if a.w.can_place(kind, tx, ty) { let _ = a.w.erect(if k == 4 { rules.building(rules.B_GATE) } else { kind }, 0, tx, ty, true) }
+        }
+        a.w.recount()
+        a.w.update_sight()
+        return
     }
+    // A battle in front of the settlement: every kind of unit on both sides, and wildlife.
+    for k in 0i32..22 {
+        let kind = 1 + k % 10
+        if !rules.trains(a.w.players[0].civ, kind) { continue }
+        let _ = a.w.spawn(kind, 0, x + sx * (9.0 + (k % 5).to_f32() * 0.8), y + sy * (9.0 + (k / 5).to_f32() * 0.8))
+    }
+    for k in 0i32..22 {
+        let kind = 1 + k % 10
+        if !rules.trains(a.w.players[1].civ, kind) { continue }
+        let r = a.w.spawn(kind, 1, x + sx * (16.0 + (k % 5).to_f32() * 0.8), y + sy * (16.0 + (k / 5).to_f32() * 0.8))
+        a.w.order_move([r], sim.O_AMOVE, x + sx * 9.0, y + sy * 9.0)
+    }
+    a.look_at(x + sx * 11.0, y + sy * 11.0)
 }

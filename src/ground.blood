@@ -1,4 +1,4 @@
-/// Paints the skin of the god: one big bitmap per match, a strip per frame, so the page stays responsive.
+/// Paints the land: one big bitmap per match, a strip per frame, so the page stays responsive.
 namespace ui
 
 /// How much of the area around a point is covered by one tile type, 0..1.
@@ -40,11 +40,7 @@ fn App.ground_at(a: App, px: i32, py: i32) -> u8 {
     let y = (v - u) * 0.5
     let n = sim.N.to_f32()
     let edge = std.f32.min(std.f32.min(x, y), std.f32.min(n - x, n - y))
-    if edge < 0.0 {
-        // Space around the body.
-        let s = sim.hash2(px, py, 99)
-        return if s > 0.9985 { gfx.col(gfx.R_WHITE, 3 + ((s - 0.9985) * 2800.0).to_i32()) } else { 0 }
-    }
+    if edge < 0.0 { return 0 }
     let seed: u32 = a.w.seed & 1023
     let dither = (gfx.bayer(px, py).to_f32() - 7.5) / 16.0
     let a1 = sim.noise(x * 0.45, y * 0.45, seed + 1)
@@ -52,43 +48,38 @@ fn App.ground_at(a: App, px: i32, py: i32) -> u8 {
     let a3 = sim.noise(x * 4.1, y * 4.1, seed + 3)
     let h = a1 * 0.55 + a2 * 0.3 + a3 * 0.15
 
-    let wet = a.cover(x, y, sim.T_LIQUID) + (a3 - 0.5) * 0.34
+    let wet = a.cover(x, y, sim.T_WATER) + (a3 - 0.5) * 0.3
     if wet > 0.5 {
-        let f = sim.noise(x * 0.9 + y * 0.2, y * 0.9, seed + 4)
-        let ripple = std.f32.abs(sim.noise(x * 1.8, y * 1.8 + 5.0, seed + 5) - 0.5)
-        let s = 1.4 + f * 3.0 + (if ripple < 0.05 { 1.6 } else { 0.0 }) - (if wet < 0.62 { 1.3 } else { 0.0 })
-        return gfx.col(gfx.R_LIQUID, (s + dither).to_i32())
+        // Deep in the middle, pale and sandy at the shore, with a line of foam.
+        let ripple = std.f32.abs(sim.noise(x * 1.6 + y * 0.5, y * 2.2, seed + 5) - 0.5)
+        if wet < 0.56 { return gfx.col(gfx.R_WHITE, (5.5 + dither * 3.0).to_i32()) }
+        let s = 4.6 - (wet - 0.5) * 5.0 + (if ripple < 0.04 { 1.4 } else { 0.0 }) + a2 * 0.8
+        return gfx.col(gfx.R_WATER, std.num.clamp((s + dither).to_i32(), 1, 6))
     }
+    if wet > 0.3 { return gfx.col(gfx.R_SAND, std.num.clamp((3.2 + h * 2.0 - (wet - 0.3) * 6.0 + dither).to_i32(), 1, 6)) }
     // Relief: compare with a point toward the light.
     let hb = sim.noise(x * 0.45 - 0.16, y * 0.45 + 0.07, seed + 1) * 0.55 + sim.noise(x * 1.3 - 0.3, y * 1.3 + 0.13, seed + 2) * 0.3
-    let slope = (a1 * 0.55 + a2 * 0.3 - hb) * 9.0
-    let theme: i32 = match a.w.map { 0 => gfx.R_GROUND_A, 1 => gfx.R_GROUND_B, _ => gfx.R_GROUND_A }
-    let bone_at: f32 = match a.w.map { 0 => 0.55, 1 => 0.68, _ => 0.62 }
-    let patch = sim.noise(x * 0.17 + 9.0, y * 0.17, seed + 6) * 0.72 + a2 * 0.28
-    let ramp = if patch > bone_at + dither * 0.09 { gfx.R_GROUND_C } else if patch < 0.33 + dither * 0.09 { gfx.R_GROUND_B } else { theme }
-    let s = 2.0 + h * 1.7 + slope + (a3 - 0.5) * 1.1
-    if ramp == gfx.R_GROUND_C { s -= 0.4 }
-    // Sutures between plates of bone.
-    let crack = std.f32.abs(sim.noise(x * 0.62, y * 0.62 + 40.0, seed + 8) - 0.5)
-    if ramp == gfx.R_GROUND_C && crack < 0.02 { s -= 2.0 }
-    // Shores and scree are darker.
-    if wet > 0.18 { s -= (wet - 0.18) * 7.0 }
-    let rock = a.cover(x, y, sim.T_ROCK)
-    s -= rock * 1.3
-    let gem = a.cover(x, y, sim.T_CRYSTAL)
-    // Veins run under the skin and thicken near Ichor fields.
-    let warp = (a2 - 0.5) * 0.35
-    let vein = std.f32.abs(sim.noise(x * 0.23 + warp, y * 0.23 + warp, seed + 11) - 0.5)
-    let twig = std.f32.abs(sim.noise(x * 0.7 + warp, y * 0.7 - warp, seed + 12) - 0.5)
-    let strong = sim.noise(x * 0.1, y * 0.1, seed + 13)
-    let wide = 0.006 + 0.012 * strong + gem * 0.02
-    if vein < wide { return gfx.col(gfx.R_VEIN, (6.6 - vein / wide * 3.6 + dither).to_i32()) }
-    if vein < wide * 2.2 { return gfx.col(gfx.R_VEIN, (2.4 - vein / wide * 0.8 + dither).to_i32()) }
-    if twig < 0.011 && (strong > 0.5 || gem > 0.1) { return gfx.col(gfx.R_VEIN, (4.0 - twig * 180.0 + dither).to_i32()) }
-    if gem > 0.25 + a3 * 0.5 { return gfx.col(gfx.R_VEIN, (0.6 + h * 2.4 + dither).to_i32()) }
-    // The rim of the world falls away.
+    let slope = (a1 * 0.55 + a2 * 0.3 - hb) * 7.0
+    let s = 3.0 + h * 1.5 + slope + (a3 - 0.5) * 0.9
+    // The rim of the map fades out.
     if edge < 1.0 { s -= (1.0 - edge) * 3.0 }
-    gfx.col(ramp, std.num.clamp((s + dither).to_i32(), 0, 6))
+    // Under the trees the ground is dark and soft.
+    let wood = a.cover(x, y, sim.T_TREE)
+    if wood > 0.45 + (a3 - 0.5) * 0.5 { return gfx.col(gfx.R_FOREST, std.num.clamp((s - 1.6 + dither).to_i32(), 0, 4)) }
+    // Bare earth around rock and crystal.
+    let stone = a.cover(x, y, sim.T_ROCK) + a.cover(x, y, sim.T_CRYSTAL)
+    if stone > 0.3 + (a2 - 0.5) * 0.5 { return gfx.col(gfx.R_EARTH, std.num.clamp((s - 0.4 + dither).to_i32(), 1, 6)) }
+    let patch = sim.noise(x * 0.17 + 9.0, y * 0.17, seed + 6) * 0.7 + a2 * 0.3
+    let dry_at: f32 = match a.w.map { 0 => 0.6, 1 => 0.68, _ => 0.74 }
+    // Trodden paths of bare earth.
+    let path = std.f32.abs(sim.noise(x * 0.21 + 3.0, y * 0.21, seed + 8) - 0.5)
+    if path < 0.012 && patch > 0.4 { return gfx.col(gfx.R_EARTH, std.num.clamp((s + 0.6 + dither).to_i32(), 2, 6)) }
+    let ramp = if patch > dry_at + dither * 0.1 { gfx.R_DRY } else { gfx.R_GRASS }
+    // Flowers and tufts.
+    let speck = sim.hash2(px, py, seed + 31)
+    if speck > 0.9965 && ramp == gfx.R_GRASS { return if speck > 0.9988 { gfx.col(gfx.R_WHITE, 7) } else if speck > 0.998 { gfx.col(gfx.R_GOLD, 6) } else { gfx.col(gfx.R_GRASS, 6) } }
+    if speck < 0.004 { s -= 1.2 }
+    gfx.col(ramp, std.num.clamp((s + dither).to_i32(), 1, 6))
 }
 
 /// Leaves a permanent mark on the ground.
@@ -108,7 +99,7 @@ fn App.stain(mut a: App, x: f32, y: f32, r: f32, ramp: i32, shade: i32) {
             if d > 0.35 + k * 0.65 { continue }
             let at = (py * GW + px).to_u64()
             let old = a.ground[at]
-            if old == 0 || (old >> 3).to_i32() == gfx.R_LIQUID { continue }
+            if old == 0 || (old >> 3).to_i32() == gfx.R_WATER { continue }
             if ramp < 0 {
                 if gfx.bayer(px, py) < 13 - (d * 9.0).to_i32() { a.ground[at] = gfx.darker(old, shade) }
             } else if gfx.bayer(px, py) < 14 - (d * 8.0).to_i32() {

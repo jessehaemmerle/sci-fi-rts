@@ -3,8 +3,7 @@ namespace ui
 
 // What a draw-list entry refers to.
 const D_ENT: u64 = 0
-const D_CRYSTAL: u64 = 1
-const D_ROCK: u64 = 2
+const D_TILE: u64 = 1
 const D_GHOST: u64 = 3
 
 /// Sort key: nearer things get higher numbers.
@@ -80,14 +79,22 @@ fn App.smooth(a: App, e: sim.Ent) -> (f32, f32) {
     (std.f32.lerp(e.px, e.x, k), std.f32.lerp(e.py, e.y, k))
 }
 
-fn team(owner: i32) -> i32 { if owner >= sim.BODY { gfx.R_BODY } else { gfx.R_PLAYER + owner } }
+fn team(owner: i32) -> i32 { if owner >= sim.WILD { gfx.R_BODY } else { gfx.R_PLAYER + owner } }
 
-/// Wells, selection rings, rally lines: flat things under everything else.
+/// Fields, selection rings, rally lines: flat things under everything else.
 fn App.draw_marks(mut a: App) {
-    let well = a.at.sprites[a.well.to_u64()]
-    for k in a.w.wells {
-        let (sx, sy) = a.project(k.0.to_f32() + 1.0, k.1.to_f32() + 1.0, 0.0)
-        if sx > -40 && sx < 680 && sy > -30 && sy < 330 { a.fb.blit(a.at.px, well, sx, sy, 0, 0, 16) }
+    for i in 0..a.w.ents.len() {
+        let e = a.w.ents[i]
+        if !e.live || rules.building_role(e.kind) != rules.B_FARM || !a.shows(e) { continue }
+        let (sx, sy) = a.project(e.x, e.y, 0.0)
+        if sx < -60 || sx > 700 || sy < -30 || sy > BOTTOM + 40 { continue }
+        a.fb.blit(a.at.px, a.sprite(e.kind, 0.0, 0), sx, sy, team(e.owner), if e.done { 0 } else { -2 }, if e.done { 16 } else { 5 + 10 * e.built / std.num.max(rules.def(e.kind).secs * rules.TPS, 1) })
+        if !e.done || a.chosen(i) { a.bar(sx, sy - 14, 30, if e.done { e.hp } else { e.built }, if e.done { rules.def(e.kind).hp } else { rules.def(e.kind).secs * rules.TPS }, !e.done) }
+    }
+    for g in a.ghosts {
+        if rules.building_role(g.kind) != rules.B_FARM || a.building_seen(g.kind, g.x, g.y) { continue }
+        let (sx, sy) = a.project(g.x, g.y, 0.0)
+        a.fb.blit(a.at.px, a.sprite(g.kind, 0.0, 0), sx, sy, team(g.owner), 0, 16)
     }
     for v in a.waves {
         let (sx, sy) = a.project(v.x, v.y, 0.0)
@@ -100,25 +107,25 @@ fn App.draw_marks(mut a: App) {
         let e = a.w.ents[i]
         let (x, y) = a.smooth(e)
         let d = rules.def(e.kind)
-        let c: i32 = if e.owner == 0 { gfx.R_GREEN } else if e.owner == sim.BODY { gfx.R_BODY } else { gfx.R_BLOOD }
+        let c: i32 = if e.owner == 0 { gfx.R_WHITE } else if e.owner == sim.WILD { gfx.R_GOLD } else { gfx.R_BLOOD }
         if rules.is_building(e.kind) {
-            a.footprint(e.rect(), gfx.col(c, 6))
-            if e.owner == 0 && e.done && trains(e.kind) {
+            a.footprint(e.rect(), gfx.col(c, 7))
+            if e.owner == 0 && e.done && trains(e.kind) && !a.w.rally_unset(i) {
                 let (x0, y0) = a.project(e.x, e.y, 0.0)
                 let (x1, y1) = a.project(e.tx, e.ty, 0.0)
-                a.dashes(x0, y0, x1, y1, gfx.col(gfx.R_GREEN, 4))
-                a.fb.line(x1, y1, x1, y1 - 10, gfx.col(gfx.R_WHITE, 6))
-                a.fb.rect(x1 + 1, y1 - 10, 6, 4, gfx.col(gfx.R_GREEN, 5))
+                a.dashes(x0, y0, x1, y1, gfx.col(gfx.R_WHITE, 5))
+                a.fb.line(x1, y1, x1, y1 - 10, gfx.col(gfx.R_WHITE, 7))
+                a.fb.rect(x1 + 1, y1 - 10, 6, 4, gfx.col(team(0), 5))
             }
         } else {
-            let (sx, sy) = a.project(x, y, if d.air { 1.5 } else { 0.0 })
+            let (sx, sy) = a.project(x, y, 0.0)
             let rx = (d.radius * 26.0).to_i32() + 3
-            a.fb.ring(sx, sy, rx, rx / 2, gfx.col(c, 6))
+            a.fb.ring(sx, sy, rx, rx / 2, gfx.col(c, 7))
         }
     }
 }
 
-fn trains(kind: i32) -> bool { match rules.building_role(kind) { 0 | 3 | 4 | 5 => true, _ => false } }
+fn trains(kind: i32) -> bool { match rules.building_role(kind) { 0 | 6 | 7 | 8 | 10 | 14 => true, _ => false } }
 
 fn App.dashes(mut a: App, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
     let n = std.num.max(std.num.max(x1 - x0, x0 - x1), std.num.max(y1 - y0, y0 - y1))
@@ -141,33 +148,44 @@ fn App.footprint(mut a: App, r: (i32, i32, i32, i32), c: u8) {
 
 fn App.draw_things(mut a: App) {
     let list: Vec<u64> = []
-    for ty in 0i32..sim.N {
-        for tx in 0i32..sim.N {
+    // Only the tiles that can be on screen.
+    let (cx, cy) = a.unproject(320, (TOP + BOTTOM) / 2)
+    for ty in std.num.max(cy.to_i32() - 28, 0)..std.num.min(cy.to_i32() + 30, sim.N) {
+        for tx in std.num.max(cx.to_i32() - 28, 0)..std.num.min(cx.to_i32() + 30, sim.N) {
             let at = sim.at(tx, ty)
             let t = a.w.tiles[at]
-            if t != sim.T_CRYSTAL && t != sim.T_ROCK || a.w.vis[at] == 0 { continue }
+            if t < sim.T_TREE || t > sim.T_MEAT || a.w.vis[at] == 0 { continue }
             let (sx, sy) = a.project(tx.to_f32() + 0.5, ty.to_f32() + 0.5, 0.0)
-            if sx < -50 || sx > 690 || sy < -20 || sy > BOTTOM + 80 { continue }
-            list.push(key((tx + ty + 1).to_f32(), if t == sim.T_CRYSTAL { D_CRYSTAL } else { D_ROCK }, at))
+            if sx < -30 || sx > 670 || sy < TOP - 6 || sy > BOTTOM + 60 { continue }
+            list.push(key((tx + ty + 1).to_f32(), D_TILE, at))
         }
     }
-    let air: Vec<u64> = []
     for i in 0..a.w.ents.len() {
         let e = a.w.ents[i]
-        if !e.live || !a.shows(e) { continue }
+        if !e.live || !a.shows(e) || rules.building_role(e.kind) == rules.B_FARM { continue }
         let (x, y) = a.smooth(e)
         let (sx, sy) = a.project(x, y, 0.0)
         if sx < -90 || sx > 730 || sy < -60 || sy > BOTTOM + 120 { continue }
-        if rules.def(e.kind).air { air.push(key(x + y, D_ENT, i)) } else { list.push(key(x + y, D_ENT, i)) }
+        list.push(key(x + y, D_ENT, i))
     }
     for i in 0..a.ghosts.len() {
         let g = a.ghosts[i]
-        if !a.building_seen(g.kind, g.x, g.y) { list.push(key(g.x + g.y, D_GHOST, i)) }
+        if !a.building_seen(g.kind, g.x, g.y) && rules.building_role(g.kind) != rules.B_FARM { list.push(key(g.x + g.y, D_GHOST, i)) }
     }
     std.slice.sort_unstable<u64>(mut list)
-    std.slice.sort_unstable<u64>(mut air)
     for k in list { a.draw_thing(k >> 28 & 15, k & 0xfffffff) }
-    for k in air { a.draw_unit(k & 0xfffffff) }
+}
+
+/// The scenery kind and look of a resource tile.
+fn scenery(t: u8, tx: i32, ty: i32) -> (i32, i32) {
+    let h = sim.hash2(tx, ty, 5)
+    match t {
+        2 => (if sim.hash2(tx / 3, ty / 3, 8) + h * 0.5 > 0.85 { rules.TREE2 } else { rules.TREE }, (h * 2.99).to_i32())
+        3 => (rules.BUSH, (h * 1.99).to_i32())
+        4 => (rules.ROCK, (h * 1.99).to_i32())
+        5 => (rules.CRYSTAL, (h * 1.99).to_i32())
+        _ => (rules.CARCASS, 0)
+    }
 }
 
 fn App.draw_thing(mut a: App, what: u64, id: u64) {
@@ -184,22 +202,15 @@ fn App.draw_thing(mut a: App, what: u64, id: u64) {
     }
     let tx = id.to_i32() % sim.N
     let ty = id.to_i32() / sim.N
-    let h = sim.hash2(tx, ty, 5)
-    // Small offsets break up the grid.
-    let jx = (sim.hash2(tx, ty, 6) - 0.5) * 0.3
-    let jy = (sim.hash2(tx, ty, 7) - 0.5) * 0.3
+    let t = a.w.tiles[id]
+    let (kind, look) = scenery(t, tx, ty)
+    // Small offsets break up the grid of a forest.
+    let loose: f32 = if t == sim.T_TREE { 0.36 } else { 0.12 }
+    let jx = (sim.hash2(tx, ty, 6) - 0.5) * loose
+    let jy = (sim.hash2(tx, ty, 7) - 0.5) * loose
     let (sx, sy) = a.project(tx.to_f32() + 0.5 + jx, ty.to_f32() + 0.5 + jy, 0.0)
-    if what == D_CRYSTAL {
-        let amount = a.w.crystal[id]
-        let size: i32 = if amount > 900 { 2 } else if amount > 400 { 1 } else { 0 }
-        let s = a.at.sprites[a.crystals[(size * 3 + (h * 2.99).to_i32()).to_u64()].to_u64()]
-        a.fb.blit(a.at.px, s, sx, sy, 0, if a.beat > 0.6 { 1 } else { 0 }, 16)
-    } else {
-        // Mostly boulders, some spurs, few ribs.
-        let v: i32 = if h < 0.68 { (h * 4.4).to_i32() } else if h < 0.9 { 3 + ((h - 0.68) * 13.6).to_i32() } else { 6 + ((h - 0.9) * 29.9).to_i32() }
-        let s = a.at.sprites[a.props[std.num.min(v, PROPS - 1).to_u64()].to_u64()]
-        a.fb.blit(a.at.px, s, sx, sy, 0, 0, 16)
-    }
+    let s = a.at.sprites[a.spr[(kind * DIRS * 3 + look).to_u64()].to_u64()]
+    a.fb.blit(a.at.px, s, sx, sy, 0, 0, 16)
 }
 
 fn App.draw_building(mut a: App, i: u64) {
@@ -222,8 +233,8 @@ fn App.draw_building(mut a: App, i: u64) {
         if cut > top && cut < top + s.h && a.rnd() < 0.2 { a.puff(Part { x: e.x + (a.rnd() - 0.5) * 1.6, y: e.y + (a.rnd() - 0.5) * 1.6, z: (sy - cut).to_f32() / 19.6, vx: 0.0, vy: 0.0, vz: 0.6, life: 0.3, full: 0.3, ramp: gfx.R_FIRE, size: 1.0, grow: 0.0, fall: 5.0 }) }
     }
     let chosen = a.chosen(i)
-    if chosen || e.hp < d.hp && e.done && e.owner == 0 || !e.done {
-        a.bar(sx, sy - s.oy - 4, 34, if e.done { e.hp } else { e.built }, if e.done { d.hp } else { d.secs * rules.TPS }, !e.done)
+    if chosen || e.hp < d.hp && e.done && e.owner == 0 && !rules.is_wall(e.kind) || !e.done && !rules.is_wall(e.kind) {
+        a.bar(sx, sy - s.oy - 4, if d.size > 1 { 34 } else { 14 }, if e.done { e.hp } else { e.built }, if e.done { d.hp } else { d.secs * rules.TPS }, !e.done)
     }
 }
 
@@ -237,28 +248,20 @@ fn App.draw_unit(mut a: App, i: u64) {
     let e = a.w.ents[i]
     let d = rules.def(e.kind)
     let (x, y) = a.smooth(e)
-    let lift: f32 = if d.air { 1.5 + 0.08 * std.f32.sin(a.t * 2.6 + i.to_f32()) } else { 0.0 }
-    let (gx, gy) = a.project(x, y, 0.0)
-    if d.air {
-        for j in -3i32..=3 { for k in -8i32..=8 { if k * k + j * j * 6 < 60 && gx + k >= 0 && gx + k < gfx.W && gy + j >= TOP && gy + j < BOTTOM {
-            let p = ((gy + j) * gfx.W + gx + k).to_u64()
-            a.fb.px[p] = gfx.darker(a.fb.px[p], 2)
-        } } }
-    }
-    let (sx, sy) = a.project(x, y, lift)
-    let frame: i32 = if e.moving { match (e.walk * 4.5).to_i32() % 4 { 1 => 1, 3 => 2, _ => 0 } } else if e.order == sim.O_GATHER && e.work > 0 { if e.work % 20 < 8 { 1 } else { 0 } } else { 0 }
+    let (sx, sy) = a.project(x, y, 0.0)
+    let working = (e.order == sim.O_GATHER || e.order == sim.O_FARM || e.order == sim.O_BUILD) && e.work > 0
+    let frame: i32 = if e.moving { match (e.walk * 6.0).to_i32() % 4 { 1 => 1, 3 => 2, _ => 0 } } else if working { if e.work % 20 < 8 { 1 } else { 0 } } else { 0 }
     let s = a.sprite(e.kind, e.face, frame)
     a.fb.blit(a.at.px, s, sx, sy, team(e.owner), if e.flash > 1 { 2 } else { 0 }, 16)
-    if e.cargo > 0 {
-        let c = gfx.col(gfx.R_LIQUID, 6)
-        a.fb.rect(sx - 2, sy - s.oy - 1, 4, 3, c)
-        a.fb.dot(sx - 1, sy - s.oy - 2, gfx.col(gfx.R_LIQUID, 7))
+    if e.cargo > 0 && rules.is_worker(e.kind) {
+        // The load on the back, in the colour of what it is.
+        let ramp: i32 = match e.carry { 0 => gfx.R_BLOOD, 1 => gfx.R_WOOD, 2 => gfx.R_STONE, _ => gfx.R_LIQUID }
+        a.fb.rect(sx - 2, sy - s.oy - 2, 4, 3, gfx.col(ramp, 5))
+        a.fb.rect(sx - 2, sy - s.oy - 2, 4, 1, gfx.col(ramp, 7))
     }
-    if e.shield > 0 {
-        let c = gfx.col(gfx.R_GOLD, 4 + (a.t * 6.0).to_i32() % 4)
-        a.fb.ring(sx, sy - 8, s.w / 2 + 2, s.h / 2 + 1, c)
-    }
-    if a.chosen(i) || e.hp < d.hp { a.bar(sx, sy - s.oy - 4, if d.radius > 0.4 { 20 } else { 14 }, e.hp, d.hp, false) }
+    if e.relic { a.fb.disc(sx, sy - s.oy - 3, 2, gfx.col(gfx.R_LIQUID, 7), 16) }
+    let full = a.w.max_hp(e.owner, e.kind)
+    if e.kind != rules.RELIC && (a.chosen(i) || e.hp < full) { a.bar(sx, sy - s.oy - 4, if d.radius > 0.4 { 18 } else { 12 }, e.hp, full, false) }
 }
 
 /// A small health bar.
@@ -280,14 +283,11 @@ fn App.draw_shots(mut a: App) {
         if s.look == rules.P_BOLT {
             let (bx, by, bz) = shot_at(s, a.acc - 1.2)
             let (ox, oy) = a.project(bx, by, bz)
-            a.fb.line(ox, oy, sx, sy, gfx.col(gfx.R_FIRE, 6))
-            a.fb.dot(sx, sy, gfx.col(gfx.R_FIRE, 7))
+            a.fb.line(ox, oy, sx, sy, gfx.col(gfx.R_WHITE, 6))
+            a.fb.dot(sx, sy, gfx.col(gfx.R_WHITE, 7))
         } else if s.look == rules.P_SHELL {
-            a.fb.disc(sx, sy, if s.z0 > 5.0 { 4 } else { 2 }, gfx.col(if s.z0 > 5.0 { gfx.R_FIRE } else { gfx.R_IRON }, 4), 16)
+            a.fb.disc(sx, sy, 2, gfx.col(gfx.R_IRON, 4), 16)
             a.fb.dot(sx - 1, sy - 1, gfx.col(gfx.R_FIRE, 7))
-        } else if s.look == rules.P_ACID {
-            a.fb.disc(sx, sy, 2, gfx.col(gfx.R_GREEN, 5), 16)
-            a.fb.dot(sx, sy - 1, gfx.col(gfx.R_GREEN, 7))
         }
     }
     for b in a.beams {
@@ -383,32 +383,58 @@ fn App.draw_overlay(mut a: App) {
     }
     if a.my < TOP || a.my >= BOTTOM || a.paused { return }
     if a.mode == M_BUILD {
-        let kind = rules.building(a.w.players[0].faction, a.mode_arg)
-        let (x, y) = a.place_at(kind)
+        let kind = rules.building(a.mode_arg)
         let s = rules.def(kind).size
-        let ok = a.w.can_place(kind, x, y) && a.known_ground(x, y, s)
-        let half = s.to_f32() * 0.5
-        let (sx, sy) = a.project(x.to_f32() + half, y.to_f32() + half, 0.0)
-        a.fb.blit(a.at.px, a.sprite(kind, 0.0, 0), sx, sy, if ok { team(0) } else { gfx.R_BLOOD }, if ok { 1 } else { -2 }, 11)
-        a.footprint((x, y, x + s, y + s), gfx.col(if ok { gfx.R_GREEN } else { gfx.R_BLOOD }, 6))
-        let d = rules.def(kind)
-        if d.range > 0.0 { let r = (d.range * 22.6).to_i32(); a.fb.ring(sx, sy, r, r / 2, gfx.col(gfx.R_GREEN, 5)) }
-    } else if a.mode == M_POWER {
-        let f = a.w.players[0].faction
-        let r = ((if f == 0 { sim.LITANY_RADIUS } else { sim.DEBRIS_RADIUS }) * 22.6).to_i32()
-        a.fb.ring(a.mx, a.my, r, r / 2, gfx.col(if f == 0 { gfx.R_GOLD } else { gfx.R_ORANGE }, 6))
-        a.fb.ring(a.mx, a.my, r - 3, r / 2 - 2, gfx.col(if f == 0 { gfx.R_GOLD } else { gfx.R_ORANGE }, 4))
+        // Walls are drawn as a line while the button is held.
+        let spots: Vec<(i32, i32)> = if a.mode_arg == rules.B_WALL && a.walling { a.wall_tiles() } else { [a.place_at(kind)] }
+        let good: i32 = 0
+        for q in spots {
+            let ok = a.w.can_place(kind, q.0, q.1) && a.known_ground(q.0, q.1, s)
+            if ok { good += 1 }
+            let half = s.to_f32() * 0.5
+            let (sx, sy) = a.project(q.0.to_f32() + half, q.1.to_f32() + half, 0.0)
+            a.fb.blit(a.at.px, a.sprite(kind, 0.0, 0), sx, sy, if ok { team(0) } else { gfx.R_BLOOD }, if ok { 1 } else { -2 }, 11)
+            if spots.len() == 1 {
+                a.footprint((q.0, q.1, q.0 + s, q.1 + s), gfx.col(if ok { gfx.R_WHITE } else { gfx.R_BLOOD }, 7))
+                let d = rules.def(kind)
+                if d.range > 0.0 { let r = (d.range * 22.6).to_i32(); a.fb.ring(sx, sy, r, r / 2, gfx.col(gfx.R_WHITE, 5)) }
+            }
+        }
+        if spots.len() > 1 {
+            let each = a.w.price(0, kind)[2]
+            let _ = a.fb.text("$good Stück, ${good * each} Erz", a.mx + 10, a.my + 20, gfx.col(if a.w.players[0].res[2] >= good * each { gfx.R_TEXT } else { gfx.R_FIRE }, 7))
+        }
     }
+}
+
+/// The tiles of a wall from where the button went down to the pointer.
+fn App.wall_tiles(a: App) -> Vec<(i32, i32)> {
+    let (fx, fy) = a.unproject(a.mx, a.my)
+    let x1 = std.f32.floor(fx).to_i32()
+    let y1 = std.f32.floor(fy).to_i32()
+    let x = a.wall_x
+    let y = a.wall_y
+    let dx = std.num.max(x1 - x, x - x1)
+    let dy = std.num.max(y1 - y, y - y1)
+    let sx: i32 = if x < x1 { 1 } else { -1 }
+    let sy: i32 = if y < y1 { 1 } else { -1 }
+    let err = dx - dy
+    let out: Vec<(i32, i32)> = []
+    while out.len() < 60 {
+        out.push((x, y))
+        if x == x1 && y == y1 { break }
+        let e2 = err * 2
+        if e2 > -dy { err -= dy; x += sx }
+        if e2 < dx { err += dx; y += sy }
+    }
+    out
 }
 
 fn App.boxed(a: App) -> bool { std.num.max(a.mx - a.drag_x, a.drag_x - a.mx) > 4 || std.num.max(a.my - a.drag_y, a.drag_y - a.my) > 4 }
 
-/// Top-left tile for placing a building under the pointer. Extractors snap to wells.
+/// Top-left tile for placing a building under the pointer.
 fn App.place_at(a: App, kind: i32) -> (i32, i32) {
     let (x, y) = a.unproject(a.mx, a.my)
-    if rules.building_role(kind) == rules.B_WELL {
-        for k in a.w.wells { if sim.dist(x, y, k.0.to_f32() + 1.0, k.1.to_f32() + 1.0) < 2.0 { return k } }
-    }
     let half = rules.def(kind).size.to_f32() * 0.5
     (std.f32.round(x - half).to_i32(), std.f32.round(y - half).to_i32())
 }

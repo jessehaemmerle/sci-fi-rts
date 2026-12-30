@@ -34,6 +34,16 @@ pub const R_PLAYER: i32 = 24
 pub const R_BODY: i32 = 28
 pub const R_TEXT: i32 = 29
 pub const R_ORANGE: i32 = 30
+// The bright planet. Several share a slot with an older name.
+pub const R_WOOD: i32 = 6
+pub const R_ROOF: i32 = 8
+pub const R_GRASS: i32 = 9
+pub const R_DRY: i32 = 10
+pub const R_EARTH: i32 = 11
+pub const R_WATER: i32 = 13
+pub const R_STONE: i32 = 20
+pub const R_SAND: i32 = 21
+pub const R_FOREST: i32 = 31
 
 /// Sprite index for a ground shadow; index 0 is transparent.
 pub const SHADOW: u8 = 1
@@ -89,38 +99,38 @@ pub fn Fb.new() -> Fb {
         pal: Vec.filled<u32>(256, 0xff000000u32),
         cx0: 0, cy0: 0, cx1: W, cy1: H,
     }
-    fb.ramp(R_BASE, 0x000000, 0x4a4650, 0xb8b4c0)
+    fb.ramp(R_BASE, 0x000000, 0x4a4a50, 0xc0c0c8)
     fb.ramp(R_TEAM, 0x400040, 0xff00ff, 0xffc0ff)
-    fb.ramp(R_STEEL, 0x14161e, 0x646c7c, 0xd8e2ec)
-    fb.ramp(R_IRON, 0x0c0a10, 0x3a3844, 0x8c8a9a)
-    fb.ramp(R_BONE, 0x241a18, 0x9a8468, 0xf6ead0)
-    fb.ramp(R_GOLD, 0x2a1406, 0xb07a1c, 0xfff0a0)
-    fb.ramp(R_RUST, 0x1a0c08, 0x7e4422, 0xe09a5a)
-    fb.ramp(R_BLOOD, 0x1c0208, 0xa81024, 0xff7a6a)
-    fb.ramp(R_VEIN, 0x26060e, 0x8a1020, 0xff5a40)
-    fb.ramp(R_GROUND_A, 0x140c12, 0x5a3c40, 0xae8c80)
-    fb.ramp(R_GROUND_B, 0x100a10, 0x44343c, 0x8c7474)
-    fb.ramp(R_GROUND_C, 0x1c1210, 0x7c6450, 0xd6c09c)
-    fb.ramp(R_TEAL, 0x04181c, 0x16848a, 0xa0fff0)
-    fb.ramp(R_BLUE, 0x080c2c, 0x2c58b8, 0xa8d8ff)
-    fb.ramp(R_GREEN, 0x061808, 0x3a8c30, 0xd0ff90)
-    fb.ramp(R_VIOLET, 0x140828, 0x6a3cae, 0xe4b8ff)
-    fb.ramp(R_FIRE, 0x501008, 0xf07010, 0xfff8c0)
-    fb.ramp(R_WHITE, 0x303848, 0xa8b8d0, 0xffffff)
-    fb.ramp(R_SKIN, 0x24100c, 0xa06a4c, 0xf4c8a0)
-    fb.ramp(R_LEATHER, 0x0e0a0a, 0x4a342a, 0x9c7c60)
-    fb.ramp(R_PALE, 0x1e1428, 0x9a84a4, 0xfff0fa)
-    fb.ramp(R_MARK, 0x2c1804, 0xd09a28, 0xffffb0)
-    fb.ramp(R_LIQUID, 0x24020a, 0x7c0818, 0xe0303a)
-    fb.ramp(R_PANEL, 0x0a0608, 0x342228, 0x80605c)
-    fb.ramp(R_PLAYER, 0x2c0c04, 0xd8a01c, 0xfff4a8)
-    fb.ramp(R_PLAYER + 1, 0x04182c, 0x1890d0, 0xb0f4ff)
-    fb.ramp(R_PLAYER + 2, 0x0a2008, 0x48b030, 0xdcffa8)
-    fb.ramp(R_PLAYER + 3, 0x200a30, 0xa040d0, 0xf4c0ff)
-    fb.ramp(R_BODY, 0x2a0c1c, 0xc890a0, 0xfff0f0)
-    fb.ramp(R_TEXT, 0x2a1a18, 0xc0a890, 0xfff8e8)
-    fb.ramp(R_ORANGE, 0x2c0c04, 0xe06018, 0xffd090)
-    fb.ramp(31, 0x000000, 0x303030, 0xffffff)
+    fb.ramp(R_STEEL, 0x1c2430, 0x7c8a9c, 0xe6eef4)
+    fb.ramp(R_IRON, 0x0c0c12, 0x3c3e4a, 0x90929e)
+    fb.ramp(R_BONE, 0x40342a, 0xc4b08a, 0xfff4dc)
+    fb.ramp(R_GOLD, 0x3a2006, 0xc48c1c, 0xfff0a0)
+    fb.ramp(R_WOOD, 0x24140a, 0x86582c, 0xdcae70)
+    fb.ramp(R_BLOOD, 0x30060a, 0xc01c24, 0xff8a70)
+    fb.ramp(R_ROOF, 0x34100a, 0xb04c2c, 0xf2a070)
+    fb.ramp(R_GRASS, 0x14300c, 0x5a9a2c, 0xb4dc64)
+    fb.ramp(R_DRY, 0x2c3010, 0x94a03c, 0xdce088)
+    fb.ramp(R_EARTH, 0x2a1a0e, 0x80603a, 0xc8a878)
+    fb.ramp(R_TEAL, 0x06242a, 0x229a96, 0xa8fff0)
+    fb.ramp(R_WATER, 0x0a1c40, 0x2c74b4, 0xa4e0f0)
+    fb.ramp(R_GREEN, 0x0c2c0a, 0x44a030, 0xc8f480)
+    fb.ramp(R_VIOLET, 0x1c0c30, 0x7444b4, 0xe8c0ff)
+    fb.ramp(R_FIRE, 0x601c08, 0xf88418, 0xfff8c0)
+    fb.ramp(R_WHITE, 0x485060, 0xb4c0d0, 0xffffff)
+    fb.ramp(R_SKIN, 0x341a10, 0xb07a58, 0xf8d0a8)
+    fb.ramp(R_LEATHER, 0x140e0a, 0x54392a, 0xa8866a)
+    fb.ramp(R_STONE, 0x26262a, 0x8a8a88, 0xe4e2d8)
+    fb.ramp(R_SAND, 0x4a3a1c, 0xc8ac6c, 0xfff0b8)
+    fb.ramp(R_LIQUID, 0x5a2a04, 0xf0a010, 0xfff4a0)
+    fb.ramp(R_PANEL, 0x140e08, 0x4a3824, 0x9c8460)
+    fb.ramp(R_PLAYER, 0x06143c, 0x2060dc, 0xa8d4ff)
+    fb.ramp(R_PLAYER + 1, 0x3a0608, 0xd82820, 0xffa890)
+    fb.ramp(R_PLAYER + 2, 0x3a2804, 0xe8c020, 0xfff8a8)
+    fb.ramp(R_PLAYER + 3, 0x240a38, 0xa848d8, 0xf4c4ff)
+    fb.ramp(R_BODY, 0x2c2014, 0xa08a64, 0xecdcb8)
+    fb.ramp(R_TEXT, 0x2a2018, 0xc8b898, 0xfffaec)
+    fb.ramp(R_ORANGE, 0x3a1204, 0xe86c18, 0xffd090)
+    fb.ramp(R_FOREST, 0x081c0e, 0x2a6a2c, 0x7cb854)
     fb.pal = fb.base.clone()
     fb
 }
@@ -256,18 +266,25 @@ pub fn Fb.present(fb: Fb, mut out: [u32]) {
     for i in 0..n { out[i] = fb.pal[fb.px[i].to_u64()] }
 }
 
-/// Advances palette animation. `beat` is the heartbeat envelope (0..1), `pulse` the alarm level (0..1).
-pub fn Fb.animate(mut fb: Fb, t: f32, beat: f32, pulse: f32) {
+/// Blends two palette words channel by channel.
+fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let out: u32 = 0xff000000
+    for sh in [0u32, 8, 16] {
+        let x = ((a >> sh) & 255).to_f32()
+        let y = ((b >> sh) & 255).to_f32()
+        out = out | (std.f32.clamp(x + (y - x) * t, 0.0, 255.0).to_u32() << sh)
+    }
+    out
+}
+
+/// Advances palette animation: water glitters, Ichor glows.
+pub fn Fb.animate(mut fb: Fb, t: f32) {
     for s in 0i32..8 {
-        let k = s.to_f32() / 7.0
-        let glow = std.f32.clamp(k * (0.45 + pulse * 0.4) + beat * k * (0.35 + pulse * 0.5), 0.0, 1.0)
-        fb.pal[(R_VEIN * 8 + s).to_u64()] = if glow < 0.5 {
-            mix_hex(0x1c060c, 0xa01424, glow * 2.0)
-        } else {
-            mix_hex(0xa01424, 0xffa070, glow * 2.0 - 1.0)
-        }
-        let w = 0.5 + 0.5 * std.f32.sin(t * 1.6 - s.to_f32() * 0.8)
-        fb.pal[(R_LIQUID * 8 + s).to_u64()] = mix_hex(0x3a0410, 0xd02430, std.f32.clamp(k * 0.55 + w * 0.22 + beat * 0.15, 0.0, 1.0))
+        let up = std.num.min(s + 1, 7)
+        let w = 0.5 + 0.5 * std.f32.sin(t * 1.7 - s.to_f32() * 1.1)
+        fb.pal[(R_WATER * 8 + s).to_u64()] = blend(fb.base[(R_WATER * 8 + s).to_u64()], fb.base[(R_WATER * 8 + up).to_u64()], w * 0.5)
+        let g = 0.5 + 0.5 * std.f32.sin(t * 2.3 + s.to_f32() * 0.6)
+        fb.pal[(R_LIQUID * 8 + s).to_u64()] = blend(fb.base[(R_LIQUID * 8 + s).to_u64()], fb.base[(R_LIQUID * 8 + up).to_u64()], g * 0.45)
     }
 }
 

@@ -43,16 +43,16 @@ pub fn ic_pause(h: u64) -> u32 {
     1
 }
 
-/// Read-only figures for automated tests: screen, tick, Ichor, Mark, supply, cap, selection, mode, camera, winner, paused, pulse.
+/// Read-only figures for automated tests: screen, tick, food, wood, housing used, housing cap, selection, mode, camera, winner, paused, age, ore, Ichor, menu page.
 @export("ic_probe")
 pub fn ic_probe(h: u64, mut out: [i32]) -> u32 {
     let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }
     let p = a.w.players[0]
-    let list: [i32; 13] = [
-        a.screen, a.w.tick, p.ichor, p.mark, p.used, p.cap, a.sel.len().to_i32(), a.mode, a.cam_x.to_i32(), a.cam_y.to_i32(), a.w.winner,
-        if a.paused { 1 } else { 0 }, a.w.pulse.to_i32(),
+    let list: [i32; 16] = [
+        a.screen, a.w.tick, p.res[0], p.res[1], p.used, p.cap, a.sel.len().to_i32(), a.mode, a.cam_x.to_i32(), a.cam_y.to_i32(), a.w.winner,
+        if a.paused { 1 } else { 0 }, p.age, p.res[2], p.res[3], a.menu,
     ]
-    for i in 0..std.num.min(out.len(), 13) { out[i] = list[i] }
+    for i in 0..std.num.min(out.len(), 16) { out[i] = list[i] }
     let _ = std.hot.try_box_put<ui.App>(h, move a)
     1
 }

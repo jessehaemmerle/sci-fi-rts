@@ -1,66 +1,102 @@
-/// Rules data: every unit and building, its numbers, names and lore.
-/// Kinds: units are faction * 7 + role (0..13), buildings 14 + faction * 8 + role (14..29), the Body 30..34.
+/// Rules data: every unit, building, technology and people, with numbers, names and lore.
+/// Kinds: units 0..10, buildings 11 + role (11..26), wildlife 27..29, scenery 30..35.
 namespace rules
 
 pub const TPS: i32 = 30
 
 pub const SYNODE: i32 = 0
 pub const DRIFT: i32 = 1
+pub const BUND: i32 = 2
+pub const CIVS: i32 = 3
+
+pub const FOOD: i32 = 0
+pub const WOOD: i32 = 1
+pub const ORE: i32 = 2
+pub const ICHOR: i32 = 3
 
 pub const U_WORKER: i32 = 0
-pub const U_LINE: i32 = 1
-pub const U_LANCE: i32 = 2
-pub const U_FAST: i32 = 3
-pub const U_HEAVY: i32 = 4
-pub const U_SIEGE: i32 = 5
-pub const U_AIR: i32 = 6
+pub const U_GUARD: i32 = 1
+pub const U_ARCHER: i32 = 2
+pub const U_LANCER: i32 = 3
+pub const U_SCOUT: i32 = 4
+pub const U_KNIGHT: i32 = 5
+pub const U_RAM: i32 = 6
+pub const U_THROWER: i32 = 7
+/// The unique unit of people `c` is `U_UNIQUE + c`.
+pub const U_UNIQUE: i32 = 8
 
 pub const B_HQ: i32 = 0
-pub const B_SUPPLY: i32 = 1
-pub const B_WELL: i32 = 2
-pub const B_BARRACKS: i32 = 3
-pub const B_FACTORY: i32 = 4
-pub const B_AIRFIELD: i32 = 5
-pub const B_TECH: i32 = 6
-pub const B_TURRET: i32 = 7
+pub const B_HOUSE: i32 = 1
+pub const B_SILO: i32 = 2
+pub const B_SAW: i32 = 3
+pub const B_MINE: i32 = 4
+pub const B_FARM: i32 = 5
+pub const B_BARRACKS: i32 = 6
+pub const B_RANGE: i32 = 7
+pub const B_STABLE: i32 = 8
+pub const B_SMITH: i32 = 9
+pub const B_WORKSHOP: i32 = 10
+pub const B_TOWER: i32 = 11
+pub const B_WALL: i32 = 12
+pub const B_GATE: i32 = 13
+pub const B_CASTLE: i32 = 14
+pub const B_ARCHIVE: i32 = 15
+pub const ROLES: i32 = 16
 
-pub const BUILDINGS: i32 = 14
-pub const BODY: i32 = 30
-pub const PHAGE: i32 = 30
-pub const SPITTER: i32 = 31
-pub const MACRO: i32 = 32
-pub const WARDEN: i32 = 33
-pub const PORE: i32 = 34
-pub const KINDS: i32 = 35
+pub const BUILDINGS: i32 = 11
+pub const WILD: i32 = 27
+pub const GRAZER: i32 = 27
+pub const RIPPER: i32 = 28
+pub const RELIC: i32 = 29
+/// Scenery is drawn from the map, not simulated as entities.
+pub const TREE: i32 = 30
+pub const TREE2: i32 = 31
+pub const BUSH: i32 = 32
+pub const ROCK: i32 = 33
+pub const CRYSTAL: i32 = 34
+pub const CARCASS: i32 = 35
+pub const KINDS: i32 = 36
 
-pub const LIGHT: i32 = 1
-pub const HEAVY: i32 = 2
-pub const STRUCTURE: i32 = 3
+pub const INFANTRY: i32 = 1
+pub const SHOOTER: i32 = 2
+pub const MOUNTED: i32 = 3
+pub const SIEGE: i32 = 4
+pub const STRUCTURE: i32 = 5
 
 /// Projectile looks.
 pub const P_MELEE: i32 = 0
 pub const P_BOLT: i32 = 1
 pub const P_RAIL: i32 = 2
 pub const P_SHELL: i32 = 3
-pub const P_FLAME: i32 = 4
-pub const P_ACID: i32 = 5
 
-pub const SUPPLY_MAX: i32 = 80
-pub const PRICE_POWER: i32 = 150
+pub const POP_MAX: i32 = 100
+/// What a worker carries per trip and what the map holds per spot.
+pub const CARRY: i32 = 10
+pub const TREE_WOOD: i32 = 100
+pub const BUSH_FOOD: i32 = 125
+pub const CARCASS_FOOD: i32 = 140
+pub const ROCK_ORE: i32 = 350
+pub const CRYSTAL_ICHOR: i32 = 600
+/// Ticks of work per unit of resource: food from bushes and meat, wood, ore, Ichor, and farming.
+pub const WORK: [i32; 5] = [40, 44, 50, 50, 54]
 
 @derive(Copy)
 pub struct Def {
     pub hp: i32 = 1
+    /// Against blades and against shots.
     pub armor: i32 = 0
+    pub parmor: i32 = 0
+    pub food: i32 = 0
+    pub wood: i32 = 0
+    pub ore: i32 = 0
     pub ichor: i32 = 0
-    pub mark: i32 = 0
-    /// Used by units, provided by buildings.
-    pub supply: i32 = 0
+    /// Housing used by units, provided by buildings.
+    pub pop: i32 = 0
     pub secs: i32 = 1
     /// Tiles per second.
     pub speed: f32 = 0.0
     pub radius: f32 = 0.3
-    pub sight: i32 = 7
+    pub sight: i32 = 6
     pub range: f32 = 0.0
     pub dmg: i32 = 0
     /// Ticks between attacks.
@@ -68,176 +104,266 @@ pub struct Def {
     pub bonus_vs: i32 = 0
     pub bonus: i32 = 0
     pub splash: f32 = 0.0
-    pub air: bool = false
-    pub hits_air: bool = false
     pub class: i32 = 1
     /// Footprint of a building in tiles; 0 for units.
     pub size: i32 = 0
     pub shot: i32 = 0
+    /// Age (0..3) from which it is available.
+    pub age: i32 = 0
 }
 
-pub fn unit(faction: i32, role: i32) -> i32 { faction * 7 + role }
+pub fn building(role: i32) -> i32 { BUILDINGS + role }
 
-pub fn building(faction: i32, role: i32) -> i32 { BUILDINGS + faction * 8 + role }
+pub fn is_building(kind: i32) -> bool { kind >= BUILDINGS && kind < WILD }
 
-pub fn is_building(kind: i32) -> bool { kind >= BUILDINGS && kind < BODY || kind == PORE }
+pub fn is_unit(kind: i32) -> bool { kind >= 0 && kind < BUILDINGS }
 
 /// Role of a building kind, -1 for anything else.
-pub fn building_role(kind: i32) -> i32 { if kind >= BUILDINGS && kind < BODY { (kind - BUILDINGS) % 8 } else { -1 } }
+pub fn building_role(kind: i32) -> i32 { if is_building(kind) { kind - BUILDINGS } else { -1 } }
 
-/// Role of a unit kind, -1 for anything else.
-pub fn unit_role(kind: i32) -> i32 { if kind < BUILDINGS { kind % 7 } else { -1 } }
+pub fn is_worker(kind: i32) -> bool { kind == U_WORKER }
 
-pub fn is_worker(kind: i32) -> bool { unit_role(kind) == U_WORKER }
+/// Walls and gates: they neither count for survival nor are they worth a rally point.
+pub fn is_wall(kind: i32) -> bool { kind == BUILDINGS + B_WALL || kind == BUILDINGS + B_GATE }
 
-/// Which building role trains a unit role.
-pub fn trained_at(role: i32) -> i32 {
-    match role { 0 => B_HQ, 1 | 2 | 3 => B_BARRACKS, 4 | 5 => B_FACTORY, _ => B_AIRFIELD }
+/// Which building role trains a unit kind.
+pub fn trained_at(unit: i32) -> i32 {
+    match unit { 0 => B_HQ, 1 | 3 => B_BARRACKS, 2 => B_RANGE, 4 | 5 => B_STABLE, 6 | 7 => B_WORKSHOP, _ => B_CASTLE }
 }
 
-/// The building role that must stand before `role` can be built, or -1.
-pub fn building_needs(role: i32) -> i32 {
-    match role { 3 => B_SUPPLY, 4 | 6 | 7 => B_BARRACKS, 5 => B_FACTORY, _ => -1 }
-}
+/// Whether people `civ` can train the unit kind at all.
+pub fn trains(civ: i32, unit: i32) -> bool { unit < U_UNIQUE || unit == U_UNIQUE + civ }
 
-/// The building role a unit role needs besides its trainer, or -1.
-pub fn unit_needs(role: i32) -> i32 { if role == U_SIEGE { B_TECH } else { -1 } }
+/// Where a resource may be dropped besides the main building.
+pub fn depot_for(res: i32) -> i32 { match res { 0 => B_SILO, 1 => B_SAW, _ => B_MINE } }
 
 pub fn def(kind: i32) -> Def {
     match kind {
-        // Eiserne Synode
-        0 => Def { hp: 55, ichor: 50, supply: 1, secs: 11, speed: 2.3, radius: 0.24, dmg: 4, cd: 30, range: 0.6 }
-        1 => Def { hp: 110, armor: 1, ichor: 65, supply: 1, secs: 13, speed: 2.0, radius: 0.28, dmg: 10, cd: 24, range: 4.6, hits_air: true, shot: P_BOLT }
-        2 => Def { hp: 95, armor: 1, ichor: 75, mark: 30, supply: 2, secs: 17, speed: 1.9, radius: 0.28, dmg: 13, cd: 48, range: 5.4, bonus_vs: HEAVY, bonus: 19, hits_air: true, shot: P_FLAME }
-        3 => Def { hp: 90, ichor: 50, supply: 1, secs: 10, speed: 3.3, radius: 0.25, dmg: 11, cd: 18, range: 0.7, bonus_vs: LIGHT, bonus: 3 }
-        4 => Def { hp: 400, armor: 3, ichor: 190, mark: 80, supply: 4, secs: 32, speed: 1.5, radius: 0.5, sight: 8, dmg: 27, cd: 30, range: 4.8, bonus_vs: STRUCTURE, bonus: 5, hits_air: true, class: HEAVY, shot: P_BOLT }
-        5 => Def { hp: 230, armor: 2, ichor: 225, mark: 125, supply: 4, secs: 38, speed: 1.25, radius: 0.55, sight: 8, dmg: 44, cd: 110, range: 9.0, bonus_vs: STRUCTURE, bonus: 36, splash: 1.3, class: HEAVY, shot: P_SHELL }
-        6 => Def { hp: 190, armor: 1, ichor: 175, mark: 115, supply: 3, secs: 32, speed: 3.0, radius: 0.4, sight: 9, dmg: 20, cd: 32, range: 4.6, air: true, hits_air: true, class: LIGHT, shot: P_BOLT }
-        // Freie Drift
-        7 => Def { hp: 45, ichor: 50, supply: 1, secs: 10, speed: 2.6, radius: 0.24, dmg: 5, cd: 30, range: 0.6 }
-        8 => Def { hp: 60, ichor: 50, supply: 1, secs: 10, speed: 2.5, radius: 0.25, dmg: 6, cd: 16, range: 5.0, hits_air: true, shot: P_BOLT }
-        9 => Def { hp: 60, ichor: 75, mark: 40, supply: 2, secs: 17, speed: 2.2, radius: 0.25, sight: 9, dmg: 22, cd: 74, range: 7.2, bonus_vs: HEAVY, bonus: 20, hits_air: true, shot: P_RAIL }
-        10 => Def { hp: 115, ichor: 85, mark: 15, supply: 2, secs: 15, speed: 4.5, radius: 0.34, sight: 9, dmg: 9, cd: 19, range: 4.2, bonus_vs: LIGHT, bonus: 4, class: LIGHT, shot: P_BOLT }
-        11 => Def { hp: 270, armor: 2, ichor: 150, mark: 65, supply: 3, secs: 25, speed: 2.2, radius: 0.45, dmg: 32, cd: 28, range: 0.9, bonus_vs: STRUCTURE, bonus: 6, class: HEAVY }
-        12 => Def { hp: 140, ichor: 175, mark: 115, supply: 3, secs: 32, speed: 1.7, radius: 0.5, sight: 8, dmg: 36, cd: 98, range: 10.0, bonus_vs: STRUCTURE, bonus: 26, splash: 1.1, class: HEAVY, shot: P_SHELL }
-        13 => Def { hp: 120, ichor: 125, mark: 75, supply: 2, secs: 23, speed: 4.2, radius: 0.35, sight: 9, dmg: 12, cd: 20, range: 4.2, air: true, hits_air: true, class: LIGHT, shot: P_BOLT }
-        // Synode buildings
-        14 => Def { hp: 2560, armor: 2, ichor: 400, supply: 10, secs: 60, size: 3, sight: 9, class: STRUCTURE }
-        15 => Def { hp: 720, armor: 1, ichor: 95, supply: 8, secs: 15, size: 2, class: STRUCTURE }
-        16 => Def { hp: 880, armor: 1, ichor: 75, secs: 16, size: 2, class: STRUCTURE }
-        17 => Def { hp: 1440, armor: 1, ichor: 150, secs: 24, size: 3, class: STRUCTURE }
-        18 => Def { hp: 1760, armor: 1, ichor: 200, mark: 60, secs: 32, size: 3, class: STRUCTURE }
-        19 => Def { hp: 1520, armor: 1, ichor: 200, mark: 100, secs: 34, size: 3, class: STRUCTURE }
-        20 => Def { hp: 1200, armor: 1, ichor: 150, mark: 40, secs: 28, size: 2, class: STRUCTURE }
-        21 => Def { hp: 520, armor: 2, ichor: 110, mark: 15, secs: 18, size: 1, sight: 8, dmg: 21, cd: 30, range: 7.0, hits_air: true, class: STRUCTURE, shot: P_BOLT }
-        // Drift buildings
-        22 => Def { hp: 2160, armor: 1, ichor: 400, supply: 10, secs: 52, size: 3, sight: 9, class: STRUCTURE }
-        23 => Def { hp: 610, ichor: 90, supply: 8, secs: 14, size: 2, class: STRUCTURE }
-        24 => Def { hp: 740, ichor: 75, secs: 15, size: 2, class: STRUCTURE }
-        25 => Def { hp: 1220, ichor: 140, secs: 22, size: 3, class: STRUCTURE }
-        26 => Def { hp: 1440, armor: 1, ichor: 180, mark: 50, secs: 28, size: 3, class: STRUCTURE }
-        27 => Def { hp: 1280, ichor: 180, mark: 90, secs: 30, size: 3, class: STRUCTURE }
-        28 => Def { hp: 1020, ichor: 140, mark: 40, secs: 25, size: 2, class: STRUCTURE }
-        29 => Def { hp: 400, armor: 1, ichor: 100, mark: 15, secs: 15, size: 1, sight: 9, dmg: 30, cd: 52, range: 7.8, hits_air: true, class: STRUCTURE, shot: P_RAIL }
-        // The Body
-        30 => Def { hp: 48, speed: 3.2, radius: 0.24, dmg: 7, cd: 20, range: 0.6 }
-        31 => Def { hp: 85, speed: 2.2, radius: 0.3, dmg: 11, cd: 38, range: 5.0, hits_air: true, shot: P_ACID }
-        32 => Def { hp: 330, armor: 1, speed: 1.6, radius: 0.5, dmg: 28, cd: 45, range: 1.0, splash: 0.9, class: HEAVY }
-        33 => Def { hp: 1500, armor: 3, speed: 1.7, radius: 0.7, sight: 9, dmg: 52, cd: 48, range: 3.4, splash: 1.4, hits_air: true, class: HEAVY, shot: P_ACID }
-        _ => Def { hp: 900, armor: 1, size: 2, sight: 5, class: STRUCTURE }
+        0 => Def { hp: 30, food: 50, pop: 1, secs: 14, speed: 2.2, radius: 0.22, dmg: 3, cd: 30, range: 0.5 }
+        1 => Def { hp: 62, armor: 1, parmor: 1, food: 60, ichor: 20, pop: 1, secs: 14, speed: 2.2, radius: 0.24, dmg: 7, cd: 28, range: 0.6, bonus_vs: STRUCTURE, bonus: 3 }
+        2 => Def { hp: 34, wood: 25, ichor: 45, pop: 1, secs: 16, speed: 2.3, radius: 0.23, sight: 7, dmg: 5, cd: 40, range: 4.6, bonus_vs: INFANTRY, bonus: 4, class: SHOOTER, shot: P_BOLT, age: 1 }
+        3 => Def { hp: 48, food: 35, wood: 25, pop: 1, secs: 13, speed: 2.4, radius: 0.23, dmg: 4, cd: 30, range: 0.8, bonus_vs: MOUNTED, bonus: 16, age: 1 }
+        4 => Def { hp: 55, parmor: 2, food: 80, pop: 1, secs: 16, speed: 3.9, radius: 0.3, sight: 9, dmg: 5, cd: 28, range: 0.6, class: MOUNTED, age: 1 }
+        5 => Def { hp: 125, armor: 2, parmor: 2, food: 60, ichor: 75, pop: 1, secs: 20, speed: 3.3, radius: 0.36, sight: 7, dmg: 12, cd: 28, range: 0.7, class: MOUNTED, age: 2 }
+        6 => Def { hp: 210, armor: -2, parmor: 40, food: 50, wood: 200, pop: 2, secs: 28, speed: 1.4, radius: 0.45, dmg: 3, cd: 60, range: 0.8, bonus_vs: STRUCTURE, bonus: 95, class: SIEGE, age: 2 }
+        7 => Def { hp: 60, parmor: 6, wood: 160, ichor: 135, pop: 2, secs: 30, speed: 1.4, radius: 0.45, sight: 8, dmg: 34, cd: 150, range: 7.5, bonus_vs: STRUCTURE, bonus: 40, splash: 1.2, class: SIEGE, shot: P_SHELL, age: 2 }
+        8 => Def { hp: 115, armor: 4, parmor: 3, food: 70, ichor: 50, pop: 1, secs: 16, speed: 2.0, radius: 0.27, dmg: 12, cd: 30, range: 0.7, bonus_vs: STRUCTURE, bonus: 4, age: 2 }
+        9 => Def { hp: 68, parmor: 1, wood: 50, ichor: 65, pop: 1, secs: 18, speed: 3.6, radius: 0.32, sight: 8, dmg: 6, cd: 36, range: 4.0, class: MOUNTED, shot: P_BOLT, age: 2 }
+        10 => Def { hp: 46, parmor: 1, wood: 40, ichor: 60, pop: 1, secs: 18, speed: 2.2, radius: 0.24, sight: 9, dmg: 11, cd: 58, range: 6.6, class: SHOOTER, shot: P_RAIL, age: 2 }
+        // Buildings
+        11 => Def { hp: 2000, armor: 3, parmor: 9, wood: 275, ore: 100, pop: 5, secs: 75, size: 4, sight: 9, dmg: 6, cd: 34, range: 6.0, class: STRUCTURE, shot: P_BOLT }
+        12 => Def { hp: 500, armor: 2, parmor: 8, wood: 30, pop: 5, secs: 12, size: 2, sight: 3, class: STRUCTURE }
+        13 => Def { hp: 600, armor: 2, parmor: 8, wood: 100, secs: 16, size: 2, sight: 5, class: STRUCTURE }
+        14 => Def { hp: 600, armor: 2, parmor: 8, wood: 100, secs: 16, size: 2, sight: 5, class: STRUCTURE }
+        15 => Def { hp: 600, armor: 2, parmor: 8, wood: 100, secs: 16, size: 2, sight: 5, class: STRUCTURE }
+        16 => Def { hp: 240, parmor: 6, wood: 60, secs: 8, size: 3, sight: 2, class: STRUCTURE }
+        17 => Def { hp: 1200, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE }
+        18 => Def { hp: 1100, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 1 }
+        19 => Def { hp: 1100, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 1 }
+        20 => Def { hp: 1000, armor: 3, parmor: 9, wood: 150, secs: 24, size: 3, class: STRUCTURE, age: 1 }
+        21 => Def { hp: 1100, armor: 3, parmor: 9, wood: 200, secs: 28, size: 3, class: STRUCTURE, age: 2 }
+        22 => Def { hp: 700, armor: 3, parmor: 10, wood: 50, ore: 110, secs: 28, size: 1, sight: 9, dmg: 6, cd: 38, range: 7.0, class: STRUCTURE, shot: P_BOLT, age: 1 }
+        23 => Def { hp: 900, armor: 5, parmor: 12, ore: 6, secs: 5, size: 1, sight: 2, class: STRUCTURE, age: 1 }
+        24 => Def { hp: 1100, armor: 5, parmor: 12, ore: 30, secs: 14, size: 1, sight: 4, class: STRUCTURE, age: 1 }
+        25 => Def { hp: 2600, armor: 5, parmor: 12, ore: 600, pop: 15, secs: 90, size: 4, sight: 10, dmg: 11, cd: 22, range: 8.0, class: STRUCTURE, shot: P_BOLT, age: 2 }
+        26 => Def { hp: 1000, armor: 3, parmor: 9, wood: 175, secs: 26, size: 3, class: STRUCTURE, age: 2 }
+        // Wildlife
+        27 => Def { hp: 28, speed: 1.6, radius: 0.3, sight: 4 }
+        28 => Def { hp: 50, speed: 3.0, radius: 0.28, sight: 5, dmg: 6, cd: 30, range: 0.6 }
+        _ => Def { hp: 1, radius: 0.3, sight: 0 }
     }
+}
+
+pub fn cost(kind: i32) -> [i32; 4] {
+    let d = def(kind)
+    [d.food, d.wood, d.ore, d.ichor]
 }
 
 pub fn name(kind: i32) -> str {
     match kind {
-        0 => "Laienbruder", 1 => "Templer", 2 => "Exorzist", 3 => "Flagellant", 4 => "Reliquiar", 5 => "Kathedralpanzer", 6 => "Seraph"
-        7 => "Schürfer", 8 => "Enterer", 9 => "Harpunier", 10 => "Skiff", 11 => "Brecher", 12 => "Schleuder", 13 => "Wespe"
-        14 => "Basilika", 15 => "Schrein", 16 => "Markschröpfer", 17 => "Ordenshaus", 18 => "Glockengießerei", 19 => "Engelswarte", 20 => "Skriptorium", 21 => "Bußturm"
-        22 => "Mutterwrack", 23 => "Wohntonne", 24 => "Zapfanlage", 25 => "Andockhalle", 26 => "Schrottwerft", 27 => "Startrampe", 28 => "Funklabor", 29 => "Railgeschütz"
-        30 => "Phage", 31 => "Speizelle", 32 => "Makrophage", 33 => "Herzwächter", _ => "Pore"
+        0 => "Siedler", 1 => "Gardist", 2 => "Schütze", 3 => "Lanzer", 4 => "Späher", 5 => "Schreiter", 6 => "Brecher", 7 => "Werfer"
+        8 => "Templer", 9 => "Skiff", 10 => "Arkusschütze"
+        11 => "Koloniezentrum", 12 => "Wohnmodul", 13 => "Silo", 14 => "Sägewerk", 15 => "Schürflager", 16 => "Feld"
+        17 => "Kaserne", 18 => "Schießstand", 19 => "Gleiterhof", 20 => "Schmiede", 21 => "Werkstatt", 22 => "Wachturm", 23 => "Mauer", 24 => "Tor"
+        25 => "Festung", 26 => "Archiv"
+        27 => "Graser", 28 => "Reißer", 29 => "Relikt"
+        30 | 31 => "Baum", 32 => "Beerenstrauch", 33 => "Erzfels", 34 => "Ichor-Kristall", _ => "Kadaver"
     }
 }
 
 /// What a kind does, in a short line for tooltips.
 pub fn role_text(kind: i32) -> str {
     match kind {
-        0 | 7 => "Arbeiter. Baut ab und errichtet Gebäude."
-        1 | 8 => "Linieninfanterie. Trifft Boden und Luft."
-        2 | 9 => "Panzerjäger. Stark gegen schwere Ziele."
-        3 => "Schneller Nahkämpfer gegen Infanterie."
-        4 => "Schwerer Läufer. Trifft Boden und Luft."
-        5 | 12 => "Belagerung. Flächenschaden, nur Boden."
-        6 | 13 => "Luftschiff. Überfliegt jedes Gelände."
-        10 => "Schneller Plünderer, stark gegen Arbeiter."
-        11 => "Bergbau-Mech. Zerlegt Gebäude im Nahkampf."
-        14 | 22 => "Hauptgebäude. Lager, bildet Arbeiter aus."
-        15 | 23 => "Erhöht die Versorgung um 8."
-        16 | 24 => "Fördert Mark. Nur auf Markquellen."
-        17 | 25 => "Bildet Infanterie aus."
-        18 | 26 => "Baut schwere Maschinen."
-        19 | 27 => "Baut Luftschiffe."
-        20 | 28 => "Forschung, Belagerung und Fraktionskraft."
-        21 | 29 => "Verteidigung. Trifft Boden und Luft."
-        _ => "Teil der Körperabwehr."
+        0 => "Sammelt Rohstoffe, errichtet und repariert Gebäude."
+        1 => "Nahkämpfer. Günstig und zäh."
+        2 => "Fernkämpfer. Stark gegen Lanzer und Gardisten, schwach gegen Reiter und Mauern."
+        3 => "Lanzenträger. Stark gegen Späher und Schreiter."
+        4 => "Schneller Aufklärer. Jagt Schützen und Belagerung."
+        5 => "Schwere Reiterei auf zwei Beinen. Schnell und gepanzert."
+        6 => "Rammbock. Zerlegt Gebäude, Schüsse prallen ab."
+        7 => "Wirft Sprengladungen. Flächenschaden, große Reichweite."
+        8 => "Elite-Infanterie der Synode. Schwer gepanzert."
+        9 => "Schütze auf Schwebegleiter. Schnell, trifft aus der Fahrt."
+        10 => "Elite-Schütze des Kernbunds. Enorme Reichweite."
+        11 => "Bildet Siedler aus, lagert alle Rohstoffe, führt ins nächste Zeitalter."
+        12 => "Wohnraum für 5 Einheiten."
+        13 => "Lager für Nahrung. Felder gedeihen in seiner Nähe."
+        14 => "Lager für Holz."
+        15 => "Lager für Erz und Ichor."
+        16 => "Liefert Nahrung ohne Ende. Ein Siedler je Feld."
+        17 => "Bildet Gardisten und Lanzer aus."
+        18 => "Bildet Schützen aus."
+        19 => "Bildet Späher und Schreiter aus."
+        20 => "Verbessert Waffen und Panzerung."
+        21 => "Baut Brecher und Werfer."
+        22 => "Beschießt Feinde in Reichweite."
+        23 => "Hält Feinde auf. Mit gedrückter Maustaste als Linie ziehen."
+        24 => "Lässt nur eigene Truppen durch."
+        25 => "Starke Bastion. Bildet die Elite deines Volkes aus."
+        26 => "Verwahrt Relikte. Jedes Relikt liefert Ichor."
+        27 => "Friedliches Herdentier. Erlegt liefert es Nahrung."
+        28 => "Raubtier. Greift an, was ihm zu nahe kommt."
+        29 => "Fundstück der Erbauer. Ein Siedler trägt es ins Archiv."
+        30 | 31 => "Liefert Holz."
+        32 => "Liefert Nahrung."
+        33 => "Liefert Erz für Mauern, Türme und Festungen."
+        34 => "Liefert Ichor, den Treibstoff der Sprungantriebe."
+        _ => "Liefert Nahrung."
     }
 }
 
 /// Codex entry.
 pub fn lore(kind: i32) -> str {
     match kind {
-        0 => "Er hat Schweigen gelobt und eine Spitzhacke bekommen. Jeder Splitter Ichor, den er birgt, gilt der Synode als Reliquie."
-        1 => "Die Rüstung wird vererbt, der Träger ersetzt. Sein Bolzenwerfer spricht das kürzeste Gebet, das die Synode kennt."
-        2 => "Seine Lanze brennt mit geweihtem Mark. Panzer, sagt er, sind nur Dämonen mit Schrauben."
-        3 => "Büßer ohne Rüstung und ohne Zweifel. Sie rennen, weil Stillstand Sünde ist."
-        4 => "Ein wandelnder Schrein. Im Inneren ruht ein Fingerknochen des Toten, und er zuckt noch."
-        5 => "Eine Kapelle auf Ketten. Die Orgel lenkt das Feuer, der Küster lädt nach."
-        6 => "Niemand weiß, ob in der Hülle noch ein Mensch steckt. Die Synode sagt: Das ist nicht die Frage."
-        7 => "Geboren in Schwerelosigkeit, bezahlt nach Gewicht. Wer den Gott zerlegt, isst heute."
-        8 => "Früher enterten sie Frachter, heute Götter. Leicht gepanzert, schwer versichert."
-        9 => "Die Harpune war für Eisbrocken gedacht. Sie durchschlägt auch Kathedralen."
-        10 => "Ein Triebwerk mit Sitz. Der Clan nennt es Fahrzeug, der Pilot nennt es Schicksal."
-        11 => "Ein Bergbauroboter, der gelernt hat, dass Festungen auch nur Gestein sind."
-        12 => "Ein Massetreiber aus einem Asteroidenhafen. Munition liegt überall herum."
-        13 => "Drohne aus drei verschiedenen Schiffen. Keines davon hat zugestimmt."
-        14 => "Aus dem Rumpf eines Generationenschiffs gemeißelt. Die Glocken läuten im Takt des toten Herzens."
-        15 => "Brot, Wasser, Weihrauch. Ohne Schrein kein Heer."
-        16 => "Eine Kanüle, so groß wie ein Glockenturm, ins Mark des Gottes getrieben."
-        17 => "Hier werden aus Waisen Templer."
-        18 => "Kanonen und Glocken entstehen aus derselben Form."
-        19 => "Von hier steigen die Seraphim auf. Zurück kommen sie selten vollzählig."
-        20 => "Die Schreiber kopieren Konstruktionspläne, die sie für Heiligenlegenden halten."
-        21 => "Er bereut nichts. Er lässt bereuen."
-        22 => "Das Schiff, mit dem der Clan kam, flog nur einmal. Seitdem ist es Rathaus, Markt und Krankenhaus."
-        23 => "Vierzig Kojen in einem alten Treibstofftank. Es riecht nach Heimat."
-        24 => "Illegal auf neun Welten, unentbehrlich auf dieser."
-        25 => "Wer durch diese Schleuse geht, hat schon unterschrieben."
-        26 => "Hier wird nichts weggeworfen und nichts zweimal gleich gebaut."
-        27 => "Startfreigabe erteilt, wer am lautesten schreit."
-        28 => "Sie hören den Puls ab. Manchmal antwortet jemand."
-        29 => "Ein Schuss, ein Loch, eine Rechnung."
-        30 => "Die kleinsten Wächter. Sie kennen kein Oben und Unten, nur Fremdkörper."
-        31 => "Sie spuckt, was der Gott einst zum Verdauen von Sternen brauchte."
-        32 => "Sie umschließt, was sie nicht versteht, und sie versteht nichts."
-        33 => "Kommt nur, wenn das Herz schlägt. Dann ist es meist zu spät für Gebete und Verträge."
-        _ => "Eine Öffnung in der Haut des Gottes. Was herauskommt, war vorher Schlaf."
+        0 => "Vor der Strandung war sie Triebwerksingenieurin. Jetzt fällt sie Bäume, und zwar gut."
+        1 => "Ein Schild aus Rumpfblech, eine Klinge aus einer Turbinenschaufel. Die Garde nimmt, was das Wrack hergibt."
+        2 => "Der Bolzenwerfer ist ein umgebautes Nietgerät. Auf vierzig Schritt macht das keinen Unterschied."
+        3 => "Eine lange Stange mit etwas Spitzem daran. Gegen alles, was schnell kommt, die älteste Antwort."
+        4 => "Der Gleiter schwebt eine Handbreit über dem Gras. Was er sieht, steht am Abend auf der Karte."
+        5 => "Ein Lastenläufer aus dem Frachtdeck, gepanzert und bemannt. Er rennt schneller, als er sollte."
+        6 => "Ein Hydraulikstempel auf Rädern unter einem Blechdach. Türen sind für ihn Vorschläge."
+        7 => "Ein Katapult mit Zieloptik. Die Ladung war einmal Bergbausprengstoff."
+        8 => "Die Rüstung wird vererbt, der Träger ersetzt. Er weicht nicht, weil es keine Vorschrift dafür gibt."
+        9 => "Ein Triebwerk mit Sitz und Gewehrhalterung. Der Clan nennt es Fahrzeug, der Pilot nennt es Schicksal."
+        10 => "Der Lichtbogen braucht lange zum Laden. Danach braucht das Ziel nichts mehr."
+        11 => "Die Landefähre, mit der alles begann. Sie fliegt nie wieder, aber sie ist Rathaus, Lager und Werft."
+        12 => "Ein Wohncontainer mit Holzveranda. Es riecht nach Harz und Maschinenöl."
+        13 => "Früher ein Wassertank. Heute riecht er nach Korn."
+        14 => "Die Säge läuft mit einem Hilfsaggregat aus der Fähre. Sie ist das lauteste Ding im Tal."
+        15 => "Brechwerk, Waage, Schuppen. Erz links, Ichor rechts, Streit in der Mitte."
+        16 => "Saatgut aus der Kältekammer, Erde von hier. Niemand wusste, ob das zusammengeht."
+        17 => "Appellplatz, Waffenkammer, Schlafsaal. Wer hier eintritt, bekommt einen Schild und eine Nummer."
+        18 => "Strohpuppen in den Farben der Nachbarn."
+        19 => "Ladestation und Stall zugleich. Die Schreiter schlafen im Stehen."
+        20 => "Der Schmelzofen frisst Rumpfplatten und spuckt Klingen aus."
+        21 => "Hier entsteht, was Mauern nicht mögen."
+        22 => "Ein Gittermast mit Plattform. Wer oben steht, sieht den Ärger zuerst."
+        23 => "Bruchstein, vermörtelt mit Hitzeschildkeramik."
+        24 => "Die Schleuse stammt aus dem Schiff. Sie erkennt ihre Leute noch."
+        25 => "Aus dem Rückgrat des Mutterschiffs gebaut. Wer sie nehmen will, bringt besser Zeit mit."
+        26 => "Die Relikte summen, wenn man sie nebeneinander stellt. Die Gelehrten nennen das Fortschritt."
+        27 => "Sechs Beine, sanftes Gemüt, viel Fleisch. Auf dieser Welt eine unglückliche Verbindung."
+        28 => "Jagt paarweise und lautlos. Die Siedler haben gelernt, zuerst nach oben ins Gras zu schauen."
+        29 => "Jemand war vor uns hier und hat gebaut. Was übrig ist, wandelt Licht in Ichor."
+        30 | 31 => "Das Holz ist hart wie Kunststoff und brennt blau. Bauen lässt sich damit trotzdem."
+        32 => "Die Beeren sind essbar. Das hat jemand herausgefunden, dessen Name auf einer Gedenktafel steht."
+        33 => "Eisenhaltiger Fels, leicht zu brechen."
+        34 => "Goldenes Harz aus der Tiefe, zu Kristall erstarrt. Ohne Ichor springt kein Schiff."
+        _ => "Was vom Graser übrig ist."
     }
 }
 
-pub fn faction_name(f: i32) -> str { match f { 0 => "Eiserne Synode", 1 => "Freie Drift", _ => "Der Körper" } }
+pub fn civ_name(c: i32) -> str { match c { 0 => "Eiserne Synode", 1 => "Freie Drift", 2 => "Kernbund", _ => "Wildnis" } }
 
-pub fn power_name(f: i32) -> str { if f == SYNODE { "Litanei" } else { "Trümmerwurf" } }
-
-pub fn power_text(f: i32) -> str {
-    if f == SYNODE { "Heilt und schützt eigene Truppen im Umkreis." } else { "Lässt Orbitalschrott auf das Zielgebiet stürzen." }
+pub fn civ_text(c: i32) -> str {
+    match c {
+        0 => "Kirchenstaat der Sternfahrer. Infanterie mit 15 % mehr Leben, Mauern und Türme 25 % billiger. Elite: der schwer gepanzerte Templer."
+        1 => "Clans der Gürtelschürfer. Siedler tragen 3 mehr je Gang, Späher und Schreiter 15 % billiger. Elite: das Skiff, ein Schütze auf Gleiter."
+        _ => "Offiziere der alten Flotte. Schützen schießen 1 Feld weiter, Zeitalter 15 % billiger. Elite: der Arkusschütze mit enormer Reichweite."
+    }
 }
 
-pub fn map_name(m: i32) -> str { match m { 0 => "Das Brustbein", 1 => "Die Aorta", _ => "Das Auge" } }
+pub fn age_name(a: i32) -> str { match a { 0 => "Landung", 1 => "Siedlung", 2 => "Schmiedezeit", _ => "Sternenzeit" } }
+
+pub fn res_name(r: i32) -> str { match r { 0 => "Nahrung", 1 => "Holz", 2 => "Erz", _ => "Ichor" } }
+
+// ── Technologies ───────────────────────────────────────────────────────────────────────────────
+
+pub const T_AGE2: i32 = 0
+pub const T_AGE3: i32 = 1
+pub const T_AGE4: i32 = 2
+pub const T_WEAPON: i32 = 3
+pub const T_ARMOR: i32 = 6
+pub const T_VEST: i32 = 9
+pub const T_CART: i32 = 10
+pub const T_PLOUGH: i32 = 11
+pub const T_SAW: i32 = 12
+pub const T_DRILL: i32 = 13
+pub const TECHS: i32 = 14
+
+@derive(Copy)
+pub struct Tech {
+    /// Building role that researches it.
+    pub at: i32
+    pub age: i32 = 0
+    pub food: i32 = 0
+    pub wood: i32 = 0
+    pub ichor: i32 = 0
+    pub secs: i32 = 30
+    /// Technology that must be known first, or -1.
+    pub after: i32 = -1
+}
+
+pub fn tech(t: i32) -> Tech {
+    match t {
+        0 => Tech { at: B_HQ, food: 400, secs: 45 }
+        1 => Tech { at: B_HQ, age: 1, food: 650, ichor: 200, secs: 60, after: 0 }
+        2 => Tech { at: B_HQ, age: 2, food: 900, ichor: 600, secs: 75, after: 1 }
+        3 => Tech { at: B_SMITH, age: 1, food: 120, ichor: 60, secs: 30 }
+        4 => Tech { at: B_SMITH, age: 2, food: 220, ichor: 140, secs: 40, after: 3 }
+        5 => Tech { at: B_SMITH, age: 3, food: 320, ichor: 260, secs: 50, after: 4 }
+        6 => Tech { at: B_SMITH, age: 1, food: 100, ichor: 50, secs: 30 }
+        7 => Tech { at: B_SMITH, age: 2, food: 200, ichor: 120, secs: 40, after: 6 }
+        8 => Tech { at: B_SMITH, age: 3, food: 300, ichor: 220, secs: 50, after: 7 }
+        9 => Tech { at: B_HQ, ichor: 50, secs: 20 }
+        10 => Tech { at: B_HQ, age: 1, food: 150, wood: 50, secs: 35 }
+        11 => Tech { at: B_SILO, age: 1, food: 75, wood: 75, secs: 25 }
+        12 => Tech { at: B_SAW, age: 1, food: 100, wood: 50, secs: 25 }
+        _ => Tech { at: B_MINE, age: 1, food: 100, wood: 75, secs: 25 }
+    }
+}
+
+pub fn tech_name(t: i32) -> str {
+    match t {
+        0 => "Zeitalter der Siedlung", 1 => "Schmiedezeit", 2 => "Sternenzeit"
+        3 => "Gehärtete Klingen", 4 => "Legierte Klingen", 5 => "Plasmaschliff"
+        6 => "Plattenwesten", 7 => "Rumpfpanzer", 8 => "Keramikpanzer"
+        9 => "Arbeitsweste", 10 => "Lastenschweber", 11 => "Dünger", 12 => "Kettensäge", _ => "Bohrkopf"
+    }
+}
+
+pub fn tech_text(t: i32) -> str {
+    match t {
+        0 => "Schaltet Schützen, Lanzer, Späher, Schmiede, Türme und Mauern frei. Braucht zwei Gebäude aus: Silo, Sägewerk, Schürflager, Kaserne."
+        1 => "Schaltet Schreiter, Werkstatt, Festung und Archiv frei. Braucht zwei Gebäude aus: Schießstand, Gleiterhof, Schmiede."
+        2 => "Die letzte Stufe: beste Waffen und Panzer. Braucht zwei Gebäude aus: Werkstatt, Festung, Archiv."
+        3 | 4 | 5 => "+15 % Schaden für alle Truppen."
+        6 | 7 | 8 => "+1 Panzerung gegen Klingen und Schüsse für alle Truppen."
+        9 => "Siedler: +15 Leben, +1 Panzerung."
+        10 => "Siedler laufen 10 % schneller und tragen 3 mehr."
+        11 => "Felder und Sträucher liefern 20 % schneller."
+        12 => "Holz wird 20 % schneller geschlagen."
+        _ => "Erz und Ichor werden 20 % schneller abgebaut."
+    }
+}
+
+pub fn map_name(m: i32) -> str { match m { 0 => "Grünland", 1 => "Flussdelta", _ => "Urwald" } }
 
 pub fn map_text(m: i32) -> str {
     match m {
-        0 => "Offene Knochenebene. Viel Platz, wenig Deckung."
-        1 => "Ströme aus Ichor teilen das Land. Furten entscheiden."
-        _ => "Ein See, der zurückschaut. Reiche Beute in der Mitte."
+        0 => "Offene Wiesen mit lichten Wäldern. Viel Platz für Reiterei."
+        1 => "Flüsse teilen das Land. Wer die Furten hält, hält das Tal."
+        _ => "Dichter Wald mit schmalen Schneisen. Mauern lohnen sich."
     }
 }
 

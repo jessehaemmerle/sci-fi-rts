@@ -16,7 +16,6 @@ const M_NONE: i32 = 0
 const M_ATTACK: i32 = 1
 const M_PATROL: i32 = 2
 const M_BUILD: i32 = 3
-const M_POWER: i32 = 4
 
 /// The battlefield occupies these screen rows.
 const TOP: i32 = 14
@@ -26,7 +25,6 @@ const GW: i32 = 2560
 const GH: i32 = 1280
 
 const DIRS: i32 = 8
-const PROPS: i32 = 9
 
 /// A speck of fire, smoke or blood. Positions in tiles, life in seconds.
 @derive(Copy)
@@ -55,10 +53,6 @@ pub struct App {
     pub at: art.Atlas
     /// Sprite numbers by (kind * DIRS + direction) * 3 + walk frame.
     spr: Vec<i32>
-    crystals: Vec<i32>
-    props: Vec<i32>
-    well: i32
-    skull: i32
     job: i32
 
     pub screen: i32
@@ -72,8 +66,6 @@ pub struct App {
     acc: f32
     pub t: f32
     dt: f32
-    beat_phase: f32
-    beat: f32
 
     // Pointer and keyboard.
     pub mx: i32
@@ -95,6 +87,12 @@ pub struct App {
     drag: bool
     drag_x: i32
     drag_y: i32
+    /// A wall is being drawn from this tile.
+    walling: bool
+    wall_x: i32
+    wall_y: i32
+    /// Which page of the building menu is open: 0 none, 1 economy, 2 military.
+    menu: i32
     last_click: f32
     last_pick: u32
     last_digit: i32
@@ -122,7 +120,7 @@ pub struct App {
     fx: u32
 
     // Setup choices.
-    pub faction: i32
+    pub civ: i32
     pub map: i32
     pub level: i32
     pub foes: i32
@@ -138,15 +136,15 @@ pub struct App {
 
 pub fn App.new(seed: u32) -> App {
     App {
-        fb: gfx.Fb.new(), at: art.Atlas.new(), spr: Vec.filled<i32>((rules.KINDS * DIRS * 3).to_u64(), -1i32), crystals: [], props: [], well: 0, skull: 0, job: 0
+        fb: gfx.Fb.new(), at: art.Atlas.new(), spr: Vec.filled<i32>((rules.KINDS * DIRS * 3).to_u64(), -1i32), job: 0
         screen: S_LOAD, paused: false, over: false, w: sim.World.new(1, 0, [0, 1], 0, false), ground: [], ground_row: 0
-        fog: Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32), acc: 0.0, t: 0.0, dt: 0.0, beat_phase: 0.0, beat: 0.0
+        fog: Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32), acc: 0.0, t: 0.0, dt: 0.0
         mx: 320, my: 180, held: false, click: false, shift: false, ctrl: false, pan: false, touch: false, away: true, slide: false, armed: false, muted: false, arrows: [false, false, false, false]
-        drag: false, drag_x: 0, drag_y: 0, last_click: -9.0, last_pick: 0, last_digit: -1, last_digit_at: -9.0, hint: -1
+        drag: false, drag_x: 0, drag_y: 0, walling: false, wall_x: 0, wall_y: 0, menu: 0, last_click: -9.0, last_pick: 0, last_digit: -1, last_digit_at: -9.0, hint: -1
         cam_x: 0.0, cam_y: 0.0, shake: 0.0, alert_x: 0.0, alert_y: 0.0
         sel: [], groups: [[], [], [], [], [], [], [], [], [], []], mode: 0, mode_arg: 0, ghosts: [], parts: [], beams: [], waves: [], notes: [], pings: []
         lesson: 0, lessons: true, fx: 77
-        faction: 0, map: 0, level: 0, foes: 1, speed: 1, codex: 0, back: S_TITLE, seed
+        civ: 0, map: 0, level: 0, foes: 1, speed: 1, codex: 0, back: S_TITLE, seed
         music: 7, sound: 8, syn: audio.Synth.new()
     }
 }
@@ -159,39 +157,26 @@ fn App.rnd(mut a: App) -> f32 {
 }
 
 /// Number of sprite jobs before the title screen appears.
-fn total_jobs() -> i32 { rules.KINDS * DIRS + 9 + PROPS + 2 }
+fn total_jobs() -> i32 { rules.KINDS * DIRS }
 
 /// Renders one batch of sprites. Answers whether work is left.
 fn App.load_step(mut a: App) -> bool {
     let j = a.job
     if j >= total_jobs() { return false }
     a.job += 1
-    let kinds = rules.KINDS * DIRS
-    if j < kinds {
-        let kind = j / DIRS
-        let d = j % DIRS
-        // Buildings always face the same way.
-        if rules.is_building(kind) && d > 0 { a.job += DIRS - d - 1; return true }
-        for f in 0i32..art.frames(kind) {
-            a.spr[(j * 3 + f).to_u64()] = a.at.render(art.model(kind, f), d.to_f32() * 0.7854)
-        }
-    } else if j < kinds + 9 {
-        let k = j - kinds
-        a.crystals.push(a.at.render(art.crystal(k / 3, k % 3), 0.0))
-    } else if j < kinds + 9 + PROPS {
-        let k = j - kinds - 9
-        a.props.push(a.at.render(art.prop(k), k.to_f32() * 0.7854))
-    } else if j == kinds + 9 + PROPS {
-        a.well = a.at.render(art.well(), 0.0)
-    } else {
-        a.skull = a.at.render(art.skull(), 0.5)
+    let kind = j / DIRS
+    let d = j % DIRS
+    // Only creatures are seen from eight sides.
+    if !art.turns(kind) && d > 0 { a.job += DIRS - d - 1; return true }
+    for f in 0i32..art.frames(kind) {
+        a.spr[(j * 3 + f).to_u64()] = a.at.render(art.model(kind, f), d.to_f32() * 0.7854)
     }
     true
 }
 
 /// The sprite of a kind looking along `face` radians.
 fn App.sprite(a: App, kind: i32, face: f32, frame: i32) -> gfx.Sprite {
-    let d: i32 = if rules.is_building(kind) { 0 } else { (std.f32.round(face / 0.7853982).to_i32() + 16) % 8 }
+    let d: i32 = if art.turns(kind) { (std.f32.round(face / 0.7853982).to_i32() + 16) % 8 } else { 0 }
     let f = if frame < art.frames(kind) { frame } else { 0 }
     a.at.sprites[a.spr[((kind * DIRS + d) * 3 + f).to_u64()].to_u64()]
 }
@@ -199,8 +184,8 @@ fn App.sprite(a: App, kind: i32, face: f32, frame: i32) -> gfx.Sprite {
 /// Starts a new match from the setup choices.
 @overflow(wrap)
 fn App.begin(mut a: App) {
-    let f: Vec<i32> = [a.faction]
-    for k in 0i32..a.foes { f.push(if k % 2 == 0 { 1 - a.faction } else { a.faction }) }
+    let f: Vec<i32> = [a.civ]
+    for k in 0i32..a.foes { f.push((a.civ + 1 + k) % rules.CIVS) }
     a.seed = a.seed * 69069 + 12345
     a.w = sim.World.new(a.seed >> 8, a.map, f, a.level, false)
     a.fog = Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32)
@@ -216,6 +201,8 @@ fn App.begin(mut a: App) {
     a.notes.clear()
     a.pings.clear()
     a.mode = M_NONE
+    a.menu = 0
+    a.walling = false
     a.drag = false
     a.paused = false
     a.over = false
@@ -277,11 +264,6 @@ fn App.beep(mut a: App, id: i32) { a.syn.play(id, 0.6, 0.0, 1.0) }
 pub fn App.frame(mut a: App, ms: f32) {
     a.dt = std.f32.clamp(ms / 1000.0, 0.0, 0.2)
     a.t += a.dt
-    let pulse: f32 = if a.screen == S_PLAY { a.w.pulse / 100.0 } else { 0.25 }
-    a.beat_phase += a.dt * (0.75 + pulse * 1.25)
-    if a.beat_phase >= 1.0 { a.beat_phase -= 1.0 }
-    let p = a.beat_phase
-    a.beat = std.f32.exp(-p * 9.0) + (if p > 0.28 { 0.6 * std.f32.exp((0.28 - p) * 9.0) } else { 0.0 })
     if a.muted { a.syn.volume(0, 0) } else { a.syn.volume(a.music, a.sound) }
     a.fb.unclip()
     match a.screen {
@@ -295,7 +277,7 @@ pub fn App.frame(mut a: App, ms: f32) {
         _ => a.draw_end()
     }
     a.fb.unclip()
-    a.fb.animate(a.t, a.beat, pulse)
+    a.fb.animate(a.t)
     a.click = false
 }
 
@@ -316,7 +298,7 @@ fn App.play_frame(mut a: App) {
         a.step_effects()
         a.teach()
     }
-    a.syn.mood(a.w.players[0].faction, a.w.pulse / 100.0, a.w.tick - a.w.players[0].alarm < 300)
+    a.syn.mood(a.civ % 2, a.w.players[0].age.to_f32() * 0.25, a.w.tick - a.w.players[0].alarm < 300)
     a.prune()
     a.draw_world()
     a.draw_hud()

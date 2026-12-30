@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>ICHOR</title>
-<meta name="claude:search" content="ICHOR ist ein isometrisches Retro-Echtzeitstrategiespiel in Pixelgrafik mit Science-Fiction-Thema, ähnlich StarCraft, Command &amp; Conquer und Age of Empires. Man baut eine Basis auf dem Leichnam eines Gottes, sammelt Rohstoffe, bildet Truppen aus und besiegt Computergegner. Game, RTS, Strategie, Gefecht.">
+<meta name="claude:search" content="ICHOR ist ein isometrisches Retro-Echtzeitstrategiespiel in Pixelgrafik im Stil von Age of Empires mit Science-Fiction-Thema. Man baut auf einem fremden Planeten eine Siedlung, sammelt Nahrung, Holz, Erz und Ichor, steigt durch vier Zeitalter auf und besiegt Computergegner. Game, RTS, Strategie, Aufbauspiel.">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   body { position: fixed; inset: 0; font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #e8dcc8; }
@@ -18,7 +18,7 @@
   }
   #full { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); opacity: .75; font-size: 13px; }
   #full:hover, #full:focus-visible, #trap button:hover { opacity: 1; background: #7a1422; }
-  #trap { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; justify-items: center; text-align: center; padding: 24px; background: #0c0406e8; }
+  #trap { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; justify-items: center; text-align: center; padding: 24px; background: #0c1408e8; }
   #trap h1 { margin: 0; font-size: 22px; color: #ff7a6a; }
   #trap p { margin: 0; max-width: 46ch; }
   [hidden] { display: none !important; }
@@ -28,7 +28,7 @@
 <canvas id="view" width="640" height="360" tabindex="0" aria-label="ICHOR, ein Echtzeit-Strategiespiel. Bedienung mit Maus und Tastatur."></canvas>
 <button id="full" type="button" hidden>Vollbild</button>
 <div id="trap" role="alert" hidden>
-  <h1>Der Gott hat gezuckt.</h1>
+  <h1>Die Kolonie meldet sich nicht mehr.</h1>
   <p id="why"></p>
   <button id="again" type="button">Neu starten</button>
 </div>
@@ -80,9 +80,9 @@ function guard(f) {
 }
 
 function probe(g) {
-  g.e.ic_probe(g.h, g.info, 13);
-  const [screen, tick, ichor, mark, used, cap, selected, mode, camX, camY, winner, paused, pulse] = new Int32Array(g.e.memory.buffer, g.info, 13);
-  return { screen, tick, ichor, mark, used, cap, selected, mode, camX, camY, winner, paused, pulse };
+  g.e.ic_probe(g.h, g.info, 16);
+  const [screen, tick, food, wood, used, cap, selected, mode, camX, camY, winner, paused, age, ore, ichor, menu] = new Int32Array(g.e.memory.buffer, g.info, 16);
+  return { screen, tick, food, wood, used, cap, selected, mode, camX, camY, winner, paused, age, ore, ichor, menu };;
 }
 
 const inBattle = p => p.screen === SCREEN_PLAY && !p.paused;

@@ -42,8 +42,25 @@ fn guess(x: i32, y: i32, r: (i32, i32, i32, i32)) -> i32 {
     if dx > dy { dx * 10 + dy * 4 } else { dy * 10 + dx * 4 }
 }
 
+/// Whether anyone can stand on a tile.
 @inline
-pub fn World.free(w: World, x: i32, y: i32) -> bool { inside(x, y) && w.tiles[at(x, y)] == T_FREE }
+pub fn World.free(w: World, x: i32, y: i32) -> bool {
+    if !inside(x, y) { return false }
+    let t = w.tiles[at(x, y)]
+    t == T_FREE || t == T_FARM
+}
+
+/// Whether `owner` can stand on a tile: free ground, fields and its own gates.
+@inline
+pub fn World.pass(w: World, x: i32, y: i32, owner: i32) -> bool {
+    if !inside(x, y) { return false }
+    let t = w.tiles[at(x, y)]
+    t == T_FREE || t == T_FARM || t == T_GATE && w.amount[at(x, y)] == owner
+}
+
+/// `pass` for whoever the current path search is for.
+@inline
+fn World.go(w: World, x: i32, y: i32) -> bool { w.pass(x, y, w.walker) }
 
 /// Finds a way from a tile to within `reach` tiles of the rectangle and writes it to `out`, last step first.
 /// Answers false when the goal is out of reach; `out` then leads as close as possible.
@@ -76,9 +93,9 @@ pub fn World.route(mut w: World, sx: i32, sy: i32, goal: (i32, i32, i32, i32), r
                 if dx == 0 && dy == 0 { continue }
                 let nx = x + dx
                 let ny = y + dy
-                if !w.free(nx, ny) { continue }
+                if !w.go(nx, ny) { continue }
                 // No squeezing between two corners.
-                if dx != 0 && dy != 0 && (!w.free(x + dx, y) || !w.free(x, y + dy)) { continue }
+                if dx != 0 && dy != 0 && (!w.go(x + dx, y) || !w.go(x, y + dy)) { continue }
                 let ng = g + (if dx != 0 && dy != 0 { 14 } else { 10 })
                 let ni = at(nx, ny)
                 if w.mark[ni] == w.search && w.cost[ni] <= ng { continue }
@@ -131,7 +148,7 @@ fn World.clear_line(w: World, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
         let t = i.to_f32() / n.to_f32()
         let x = x0.to_f32() + 0.5 + dx * t
         let y = y0.to_f32() + 0.5 + dy * t
-        if !w.free((x + ox).to_i32(), (y + oy).to_i32()) || !w.free((x - ox).to_i32(), (y - oy).to_i32()) { return false }
+        if !w.go((x + ox).to_i32(), (y + oy).to_i32()) || !w.go((x - ox).to_i32(), (y - oy).to_i32()) { return false }
     }
     true
 }
