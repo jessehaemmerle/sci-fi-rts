@@ -25,7 +25,7 @@
 </style>
 </head>
 <body>
-<canvas id="view" width="640" height="360" tabindex="0" aria-label="ICHOR, ein Echtzeit-Strategiespiel. Bedienung mit Maus und Tastatur."></canvas>
+<canvas id="view" width="1280" height="720" tabindex="0" aria-label="ICHOR, ein Echtzeit-Strategiespiel. Bedienung mit Maus und Tastatur."></canvas>
 <button id="full" type="button" hidden>Vollbild</button>
 <div id="trap" role="alert" hidden>
   <h1>Die Kolonie meldet sich nicht mehr.</h1>
@@ -36,7 +36,8 @@
 <script>
 "use strict";
 const WASM = "%WASM%";
-const W = 640, H = 360, RATE = 32000, CHUNK = 1024;
+// The game lays out 640x360 logical pixels and draws twice as fine.
+const W = 640, H = 360, PW = 1280, PH = 720, RATE = 32000, CHUNK = 1024;
 const SCREEN_PLAY = 6;
 const SHIFT = 1, CTRL = 2, TOUCH = 4;
 const EV = { move: 0, down: 1, up: 2, right: 3, midDown: 4, midUp: 5, key: 6, keyUp: 7, blur: 8, leave: 9 };
@@ -45,7 +46,7 @@ const canvas = document.getElementById("view");
 const ctx = canvas.getContext("2d", { alpha: false });
 const trap = document.getElementById("trap");
 const full = document.getElementById("full");
-const image = ctx.createImageData(W, H);
+const image = ctx.createImageData(PW, PH);
 const pixels = new Uint32Array(image.data.buffer);
 
 let mod, game = null;
@@ -62,7 +63,7 @@ async function start() {
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   game = {
     e, h: e.ic_new(seed),
-    px: e.blood_alloc(W * H * 4, 16) >>> 0,
+    px: e.blood_alloc(PW * PH * 4, 16) >>> 0,
     snd: e.blood_alloc(CHUNK * 8, 16) >>> 0,
     info: e.blood_alloc(64, 16) >>> 0,
   };
@@ -94,8 +95,8 @@ function frame(now) {
   const ms = Math.min(now - last, 200);
   last = now;
   guard(g => {
-    g.e.ic_frame(g.h, ms, g.px, W * H);
-    pixels.set(new Uint32Array(g.e.memory.buffer, g.px, W * H));
+    g.e.ic_frame(g.h, ms, g.px, PW * PH);
+    pixels.set(new Uint32Array(g.e.memory.buffer, g.px, PW * PH));
     ctx.putImageData(image, 0, 0);
     if (frames++ % 20 === 0) full.hidden = !document.fullscreenEnabled || !!document.fullscreenElement || inBattle(probe(g));
   });
@@ -106,8 +107,8 @@ function fit() {
   const dpr = devicePixelRatio || 1;
   const s = Math.min(innerWidth / W, innerHeight / H) * dpr;
   // Whole multiples look best; fall back to filling the window when they would waste too much of it.
-  const n = Math.floor(s);
-  const k = (n >= 1 && n / s > 0.84 ? n : s) / dpr;
+  const n = Math.floor(s * 2) / 2;
+  const k = (n >= 0.5 && n / s > 0.84 ? n : s) / dpr;
   canvas.style.width = W * k + "px";
   canvas.style.height = H * k + "px";
 }

@@ -220,16 +220,16 @@ fn App.draw_codex(mut a: App) {
 }
 
 fn App.draw_ground_load(mut a: App) {
-    let more = a.paint_ground(64)
+    let more = a.paint_ground(160)
     a.backdrop(false)
     a.panel(200, 96, 240, 170)
     a.fb.text_mid(rules.map_name(a.map), 320, 106, gfx.col(gfx.R_GOLD, 6))
     // The map takes shape as a small picture.
     a.fb.rect(240, 150, 160, 80, 0)
     for j in 0i32..80 {
-        let gy = j * 16
+        let gy = j * 16 * gfx.K
         if gy >= a.ground_row { break }
-        for i in 0i32..160 { a.fb.dot(240 + i, 150 + j, a.ground[(gy * GW + i * 16).to_u64()]) }
+        for i in 0i32..160 { a.fb.dot(240 + i, 150 + j, a.ground[(gy * GW * gfx.K + i * 16 * gfx.K).to_u64()]) }
     }
     let _ = a.fb.text_wrap(rules.map_text(a.map), 212, 120, 216, ink(5))
     a.fb.text_mid("Die Fähre setzt auf ...", 320, 244, ink(4))

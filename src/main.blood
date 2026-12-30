@@ -15,7 +15,7 @@ pub fn ic_input(h: u64, kind: i32, x: i32, y: i32, code: i32, mods: i32) -> u32 
     1
 }
 
-/// Advances by `ms` milliseconds and writes 640x360 RGBA pixels.
+/// Advances by `ms` milliseconds and writes 1280x720 RGBA pixels.
 @export("ic_frame")
 pub fn ic_frame(h: u64, ms: f32, mut out: [u32]) -> u32 {
     let .Some(a) = std.hot.try_box_take<ui.App>(h) else { return 0 }

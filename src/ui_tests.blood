@@ -17,7 +17,7 @@ fn App.tap(mut a: App, x: i32, y: i32) { a.input(E_DOWN, x, y, 0, 0); a.input(E_
 fn playing() -> App {
     let a = ready()
     a.begin()
-    a.ground_row = GH
+    a.ground_row = GH * gfx.K
     a.screen = S_PLAY
     a.lessons = false
     a.frame(16.0)
@@ -60,7 +60,7 @@ test "every screen draws, for every people and map" {
     let a = ready()
     for s in [S_TITLE, S_SETUP, S_HELP, S_CODEX, S_END, S_PLAY] {
         a.screen = s
-        a.ground = Vec.filled<u8>((GW * GH).to_u64(), 70u8)
+        a.ground = Vec.filled<u8>((GW * GH * gfx.K * gfx.K).to_u64(), 70u8)
         a.frame(16.0)
         a.frame(16.0)
         assert a.screen == s || s == S_PLAY

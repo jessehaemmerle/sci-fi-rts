@@ -33,18 +33,23 @@ fn App.draw_world(mut a: App) {
 }
 
 fn App.copy_ground(mut a: App) {
-    let ox = a.cam_x.to_i32()
-    let oy = a.cam_y.to_i32()
-    for y in TOP..BOTTOM {
-        let gy = y - TOP + oy
-        let to = (y * gfx.W).to_u64()
-        if gy < 0 || gy >= GH {
-            for x in 0..gfx.W.to_u64() { a.fb.px[to + x] = 0 }
+    let k = gfx.K
+    let ox = a.cam_x.to_i32() * k
+    let oy = a.cam_y.to_i32() * k
+    let gw = GW * k
+    let wide = gfx.PW.to_u64()
+    let ground = std.mem.take(mut a.ground)
+    for y in TOP * k..BOTTOM * k {
+        let gy = y - TOP * k + oy
+        let to = (y * gfx.PW).to_u64()
+        if gy < 0 || gy >= GH * k {
+            for x in 0..wide { a.fb.px[to + x] = 0 }
             continue
         }
-        let from = (gy * GW + ox).to_u64()
-        for x in 0..gfx.W.to_u64() { a.fb.px[to + x] = a.ground[from + x] }
+        let from = (gy * gw + ox).to_u64()
+        let _ = std.slice.copy_bytes(mut a.fb.px[to..to + wide], ground[from..from + wide])
     }
+    a.ground = move ground
 }
 
 /// Keeps track of enemy buildings the player has seen.
@@ -225,16 +230,16 @@ fn App.draw_building(mut a: App, i: u64) {
         // Under construction: solid from the ground up, a dithered promise above.
         let total = std.num.max(d.secs * rules.TPS, 1)
         a.fb.blit(a.at.px, s, sx, sy, team(e.owner), -2, 6)
-        let top = sy - s.oy
-        let cut = top + s.h - s.h * e.built / total
+        let top = sy - (s.oy / gfx.K)
+        let cut = top + (s.h / gfx.K) - (s.h / gfx.K) * e.built / total
         a.fb.clip(0, std.num.max(cut, TOP), gfx.W, BOTTOM)
         a.fb.blit(a.at.px, s, sx, sy, team(e.owner), light, 16)
         a.fb.clip(0, TOP, gfx.W, BOTTOM)
-        if cut > top && cut < top + s.h && a.rnd() < 0.2 { a.puff(Part { x: e.x + (a.rnd() - 0.5) * 1.6, y: e.y + (a.rnd() - 0.5) * 1.6, z: (sy - cut).to_f32() / 19.6, vx: 0.0, vy: 0.0, vz: 0.6, life: 0.3, full: 0.3, ramp: gfx.R_FIRE, size: 1.0, grow: 0.0, fall: 5.0 }) }
+        if cut > top && cut < top + (s.h / gfx.K) && a.rnd() < 0.2 { a.puff(Part { x: e.x + (a.rnd() - 0.5) * 1.6, y: e.y + (a.rnd() - 0.5) * 1.6, z: (sy - cut).to_f32() / 19.6, vx: 0.0, vy: 0.0, vz: 0.6, life: 0.3, full: 0.3, ramp: gfx.R_FIRE, size: 1.0, grow: 0.0, fall: 5.0 }) }
     }
     let chosen = a.chosen(i)
     if chosen || e.hp < d.hp && e.done && e.owner == 0 && !rules.is_wall(e.kind) || !e.done && !rules.is_wall(e.kind) {
-        a.bar(sx, sy - s.oy - 4, if d.size > 1 { 34 } else { 14 }, if e.done { e.hp } else { e.built }, if e.done { d.hp } else { d.secs * rules.TPS }, !e.done)
+        a.bar(sx, sy - (s.oy / gfx.K) - 4, if d.size > 1 { 34 } else { 14 }, if e.done { e.hp } else { e.built }, if e.done { d.hp } else { d.secs * rules.TPS }, !e.done)
     }
 }
 
@@ -256,12 +261,12 @@ fn App.draw_unit(mut a: App, i: u64) {
     if e.cargo > 0 && rules.is_worker(e.kind) {
         // The load on the back, in the colour of what it is.
         let ramp: i32 = match e.carry { 0 => gfx.R_BLOOD, 1 => gfx.R_WOOD, 2 => gfx.R_STONE, _ => gfx.R_LIQUID }
-        a.fb.rect(sx - 2, sy - s.oy - 2, 4, 3, gfx.col(ramp, 5))
-        a.fb.rect(sx - 2, sy - s.oy - 2, 4, 1, gfx.col(ramp, 7))
+        a.fb.rect(sx - 2, sy - (s.oy / gfx.K) - 2, 4, 3, gfx.col(ramp, 5))
+        a.fb.rect(sx - 2, sy - (s.oy / gfx.K) - 2, 4, 1, gfx.col(ramp, 7))
     }
-    if e.relic { a.fb.disc(sx, sy - s.oy - 3, 2, gfx.col(gfx.R_LIQUID, 7), 16) }
+    if e.relic { a.fb.disc(sx, sy - (s.oy / gfx.K) - 3, 2, gfx.col(gfx.R_LIQUID, 7), 16) }
     let full = a.w.max_hp(e.owner, e.kind)
-    if e.kind != rules.RELIC && (a.chosen(i) || e.hp < full) { a.bar(sx, sy - s.oy - 4, if d.radius > 0.4 { 18 } else { 12 }, e.hp, full, false) }
+    if e.kind != rules.RELIC && (a.chosen(i) || e.hp < full) { a.bar(sx, sy - (s.oy / gfx.K) - 4, if d.radius > 0.4 { 18 } else { 12 }, e.hp, full, false) }
 }
 
 /// A small health bar.
@@ -325,7 +330,7 @@ fn App.draw_fog(mut a: App) {
         let f = a.fog[i]
         if f != want { a.fog[i] = if f < want { std.num.min(f + 4, want) } else { std.num.max(f - 8, want) } }
     }
-    // Sampled every 4 pixels, dithered in between.
+    // Sampled every 4 logical pixels, blended and dithered in between at screen resolution.
     let left = Vec.filled<i32>(161, 0i32)
     let next = Vec.filled<i32>(161, 0i32)
     a.fog_row(TOP, mut left)
@@ -339,12 +344,12 @@ fn App.draw_fog(mut a: App) {
             let v01 = next[k]
             let v11 = next[k + 1]
             if v00 + v10 + v01 + v11 == 0 { continue }
-            for j in 0i32..4 {
-                let l = v00 * (4 - j) + v01 * j
-                let r = v10 * (4 - j) + v11 * j
-                let row = ((y + j) * gfx.W + c * 4).to_u64()
-                for i in 0i32..4 {
-                    let n = ((l * (4 - i) + r * i) / 16 + gfx.bayer(c * 4 + i, y + j)) / 16
+            for j in 0i32..8 {
+                let l = v00 * (8 - j) + v01 * j
+                let r = v10 * (8 - j) + v11 * j
+                let row = ((y * 2 + j) * gfx.PW + c * 8).to_u64()
+                for i in 0i32..8 {
+                    let n = ((l * (8 - i) + r * i) / 64 + gfx.bayer(c * 8 + i, y * 2 + j)) / 16
                     if n > 0 { let p = row + i.to_u64(); a.fb.px[p] = gfx.darker(a.fb.px[p], n) }
                 }
             }

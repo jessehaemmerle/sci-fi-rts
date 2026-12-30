@@ -2,8 +2,13 @@
 /// The palette is 32 ramps of 8 shades (dark to light), so darkening a pixel is one subtraction.
 namespace gfx
 
+/// Logical size: all layout and input use these.
 pub const W: i32 = 640
 pub const H: i32 = 360
+/// Screen pixels per logical pixel, and the size of the frame that is shown.
+pub const K: i32 = 2
+pub const PW: i32 = 1280
+pub const PH: i32 = 720
 
 // Ramps. An index is ramp * 8 + shade.
 pub const R_BASE: i32 = 0
@@ -94,10 +99,10 @@ pub fn mix_hex(a: u32, b: u32, t: f32) -> u32 {
 
 pub fn Fb.new() -> Fb {
     let fb = Fb {
-        px: Vec.filled<u8>((W * H).to_u64(), 0u8),
+        px: Vec.filled<u8>((PW * PH).to_u64(), 0u8),
         base: Vec.filled<u32>(256, 0xff000000u32),
         pal: Vec.filled<u32>(256, 0xff000000u32),
-        cx0: 0, cy0: 0, cx1: W, cy1: H,
+        cx0: 0, cy0: 0, cx1: PW, cy1: PH,
     }
     fb.ramp(R_BASE, 0x000000, 0x4a4a50, 0xc0c0c8)
     fb.ramp(R_TEAM, 0x400040, 0xff00ff, 0xffc0ff)
@@ -143,27 +148,32 @@ pub fn Fb.ramp(mut fb: Fb, r: i32, dark: u32, mid: u32, light: u32) {
     }
 }
 
+/// Sets the clip rectangle, in logical pixels.
 pub fn Fb.clip(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32) {
-    fb.cx0 = std.num.max(x0, 0)
-    fb.cy0 = std.num.max(y0, 0)
-    fb.cx1 = std.num.min(x1, W)
-    fb.cy1 = std.num.min(y1, H)
+    fb.cx0 = std.num.max(x0, 0) * K
+    fb.cy0 = std.num.max(y0, 0) * K
+    fb.cx1 = std.num.min(x1, W) * K
+    fb.cy1 = std.num.min(y1, H) * K
 }
 
 pub fn Fb.unclip(mut fb: Fb) { fb.clip(0, 0, W, H) }
 
+/// Fills physical pixels, clipped.
 @inline
-pub fn Fb.dot(mut fb: Fb, x: i32, y: i32, c: u8) {
-    if x >= fb.cx0 && x < fb.cx1 && y >= fb.cy0 && y < fb.cy1 { fb.px[(y * W + x).to_u64()] = c }
-}
-
-pub fn Fb.rect(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, c: u8) {
-    let x0 = std.num.max(x, fb.cx0)
-    let x1 = std.num.min(x + w, fb.cx1)
-    for yy in std.num.max(y, fb.cy0)..std.num.min(y + h, fb.cy1) {
-        for xx in x0..x1 { fb.px[(yy * W + xx).to_u64()] = c }
+fn Fb.fill(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+    let a = std.num.max(x0, fb.cx0)
+    let b = std.num.min(x1, fb.cx1)
+    for yy in std.num.max(y0, fb.cy0)..std.num.min(y1, fb.cy1) {
+        let row = yy * PW
+        for xx in a..b { fb.px[(row + xx).to_u64()] = c }
     }
 }
+
+/// One logical pixel: a K x K block on the screen.
+@inline
+pub fn Fb.dot(mut fb: Fb, x: i32, y: i32, c: u8) { fb.fill(x * K, y * K, x * K + K, y * K + K, c) }
+
+pub fn Fb.rect(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, c: u8) { fb.fill(x * K, y * K, (x + w) * K, (y + h) * K, c) }
 
 pub fn Fb.frame(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, c: u8) {
     fb.rect(x, y, w, 1, c)
@@ -184,9 +194,9 @@ pub fn Fb.grad(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, ramp: i32, top: f32, 
 
 /// Darkens every pixel of a rectangle by `n` shades.
 pub fn Fb.dim(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, n: i32) {
-    for yy in std.num.max(y, fb.cy0)..std.num.min(y + h, fb.cy1) {
-        for xx in std.num.max(x, fb.cx0)..std.num.min(x + w, fb.cx1) {
-            let i = (yy * W + xx).to_u64()
+    for yy in std.num.max(y * K, fb.cy0)..std.num.min((y + h) * K, fb.cy1) {
+        for xx in std.num.max(x * K, fb.cx0)..std.num.min((x + w) * K, fb.cx1) {
+            let i = (yy * PW + xx).to_u64()
             fb.px[i] = darker(fb.px[i], n)
         }
     }
@@ -201,40 +211,44 @@ pub fn Fb.line(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
     for i in 0..=n { fb.dot(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, c) }
 }
 
-/// Ellipse outline, for selection rings.
+/// Ellipse outline, for selection rings. Drawn fine, at screen resolution.
 pub fn Fb.ring(mut fb: Fb, cx: i32, cy: i32, rx: i32, ry: i32, c: u8) {
-    let n = std.num.max(16, rx * 5)
+    let n = std.num.max(24, rx * 10)
     for i in 0i32..n {
         let a = i.to_f32() * std.f32.TAU / n.to_f32()
-        fb.dot(
-            cx + std.f32.round(std.f32.cos(a) * rx.to_f32()).to_i32(),
-            cy + std.f32.round(std.f32.sin(a) * ry.to_f32()).to_i32(),
-            c,
-        )
+        let x = cx * K + std.f32.round(std.f32.cos(a) * (rx * K).to_f32()).to_i32()
+        let y = cy * K + std.f32.round(std.f32.sin(a) * (ry * K).to_f32()).to_i32()
+        fb.fill(x, y, x + K, y + 1, c)
     }
 }
 
 /// Filled disc whose pixels appear with density `fill` (0..16).
 pub fn Fb.disc(mut fb: Fb, cx: i32, cy: i32, r: i32, c: u8, fill: i32) {
-    for y in -r..=r {
-        for x in -r..=r {
-            if x * x + y * y <= r * r + r / 2 && bayer(cx + x, cy + y) < fill { fb.dot(cx + x, cy + y, c) }
+    let q = r * K
+    for y in -q..=q {
+        for x in -q..=q {
+            let px = cx * K + x
+            let py = cy * K + y
+            if x * x + y * y <= q * q + q / 2 && bayer(px, py) < fill { fb.fill(px, py, px + 1, py + 1, c) }
         }
     }
 }
 
-/// Draws a sprite. `team` replaces the team ramp; `light` shifts shades; `fill` below 16 dithers it.
+/// Draws a sprite at a logical position, pixel for pixel at screen resolution.
+/// `team` replaces the team ramp; `light` shifts shades; `fill` below 16 dithers it.
 pub fn Fb.blit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, team: i32, light: i32, fill: i32) {
-    let bx = x - s.ox
-    let by = y - s.oy
+    let bx = x * K - s.ox
+    let by = y * K - s.oy
     let i0 = std.num.max(0, fb.cx0 - bx)
     let i1 = std.num.min(s.w, fb.cx1 - bx)
     for j in std.num.max(0, fb.cy0 - by)..std.num.min(s.h, fb.cy1 - by) {
+        let from = s.off + j * s.w
+        let to = (by + j) * PW + bx
         for i in i0..i1 {
-            let p = atlas[(s.off + j * s.w + i).to_u64()]
+            let p = atlas[(from + i).to_u64()]
             if p == 0 { continue }
-            let d = ((by + j) * W + bx + i).to_u64()
-            if fill < 16 && bayer(bx + i, by + j) >= fill { continue }
+            let d = (to + i).to_u64()
+            if fill < 16 && bayer((bx + i) / K, (by + j) / K) >= fill { continue }
             if p == SHADOW { fb.px[d] = darker(fb.px[d], 2); continue }
             let q = if p >> 3 == R_TEAM.to_u8() { (team * 8).to_u8() + (p & 7) } else { p }
             fb.px[d] = if light == 0 { q } else if light > 0 { lighter(q, light) } else { darker(q, -light) }
@@ -242,12 +256,15 @@ pub fn Fb.blit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, team: i32, li
     }
 }
 
-/// Draws a sprite scaled down or up into a w x h box, for icons.
+/// Draws a sprite scaled into a logical w x h box, for icons.
 pub fn Fb.blit_fit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, w: i32, h: i32, team: i32, light: i32) {
-    let k = std.f32.max(s.w.to_f32() / w.to_f32(), s.h.to_f32() / h.to_f32())
-    if k <= 0.0 { return }
+    let bw = w * K
+    let bh = h * K
+    let k = std.f32.max(std.f32.max(s.w.to_f32() / bw.to_f32(), s.h.to_f32() / bh.to_f32()), 0.5)
     let dw = (s.w.to_f32() / k).to_i32()
     let dh = (s.h.to_f32() / k).to_i32()
+    let ox = x * K + (bw - dw) / 2
+    let oy = y * K + (bh - dh) / 2
     for j in 0i32..dh {
         for i in 0i32..dw {
             let sx = std.num.min((i.to_f32() * k).to_i32(), s.w - 1)
@@ -255,7 +272,7 @@ pub fn Fb.blit_fit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, w: i32, h
             let p = atlas[(s.off + sy * s.w + sx).to_u64()]
             if p <= SHADOW { continue }
             let q = if p >> 3 == R_TEAM.to_u8() { (team * 8).to_u8() + (p & 7) } else { p }
-            fb.dot(x + (w - dw) / 2 + i, y + (h - dh) / 2 + j, if light < 0 { darker(q, -light) } else { q })
+            fb.fill(ox + i, oy + j, ox + i + 1, oy + j + 1, if light < 0 { darker(q, -light) } else { q })
         }
     }
 }

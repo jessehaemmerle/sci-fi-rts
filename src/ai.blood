@@ -450,6 +450,8 @@ fn World.think_war(mut w: World, p: u64, c: Census) {
         if e.raid && w.players[p].attacking {
             if w.nearest_building(foe, e.x, e.y) is .Some(t) {
                 let g = w.ents[t]
+                // Standing idle next to the nearest one means it cannot be got at: try any other.
+                if g.gap(e.x, e.y) < 4.0 { if w.any_building(foe) is .Some(o) { g = w.ents[o] } }
                 w.send(i, O_AMOVE, g.x, g.y)
             }
         } else if dist(e.x, e.y, mx, my) > 6.0 {
@@ -468,6 +470,13 @@ fn World.pick_foe(mut w: World, p: u64) -> i32 {
         if d < best { best = d; hit = q.to_i32() }
     }
     hit
+}
+
+/// A random building of an owner that is not a wall.
+fn World.any_building(mut w: World, owner: i32) -> Option<u64> {
+    let all: Vec<u64> = []
+    for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == owner && rules.is_building(w.ents[i].kind) && !rules.is_wall(w.ents[i].kind) { all.push(i) } }
+    if all.len() == 0 { .None } else { .Some(all[w.roll(all.len().to_i32()).to_u64()]) }
 }
 
 pub fn World.nearest_building(w: World, owner: i32, x: f32, y: f32) -> Option<u64> {

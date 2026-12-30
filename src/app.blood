@@ -20,7 +20,7 @@ const M_BUILD: i32 = 3
 /// The battlefield occupies these screen rows.
 const TOP: i32 = 14
 const BOTTOM: i32 = 278
-/// Size of the painted ground in pixels.
+/// Size of the painted ground in logical pixels; the bitmap holds K times as many each way.
 const GW: i32 = 2560
 const GH: i32 = 1280
 
@@ -189,7 +189,7 @@ fn App.begin(mut a: App) {
     a.seed = a.seed * 69069 + 12345
     a.w = sim.World.new(a.seed >> 8, a.map, f, a.level, false)
     a.fog = Vec.filled<i32>((sim.N * sim.N).to_u64(), 112i32)
-    a.ground = Vec.filled<u8>((GW * GH).to_u64(), 0u8)
+    a.ground = Vec.filled<u8>((GW * GH * gfx.K * gfx.K).to_u64(), 0u8)
     a.ground_row = 0
     a.acc = 0.0
     a.sel.clear()

@@ -25,17 +25,20 @@ fn App.is_tile(a: App, x: i32, y: i32, what: u8) -> f32 {
 /// Paints the next strip. Answers whether rows are left.
 fn App.paint_ground(mut a: App, rows: i32) -> bool {
     let from = a.ground_row
-    let to = std.num.min(from + rows, GH)
+    let gw = GW * gfx.K
+    let gh = GH * gfx.K
+    let to = std.num.min(from + rows, gh)
     for py in from..to {
-        for px in 0i32..GW { a.ground[(py * GW + px).to_u64()] = a.ground_at(px, py) }
+        for px in 0i32..gw { a.ground[(py * gw + px).to_u64()] = a.ground_at(px, py) }
     }
     a.ground_row = to
-    to < GH
+    to < gh
 }
 
 fn App.ground_at(a: App, px: i32, py: i32) -> u8 {
-    let u = (px - 1280).to_f32() / 16.0
-    let v = py.to_f32() / 8.0
+    // `px, py` are screen pixels of the big bitmap, K to a logical pixel.
+    let u = (px - 1280 * gfx.K).to_f32() / (16 * gfx.K).to_f32()
+    let v = py.to_f32() / (8 * gfx.K).to_f32()
     let x = (u + v) * 0.5
     let y = (v - u) * 0.5
     let n = sim.N.to_f32()
@@ -117,26 +120,28 @@ fn App.ground_at(a: App, px: i32, py: i32) -> u8 {
 
 /// Leaves a permanent mark on the ground.
 fn App.stain(mut a: App, x: f32, y: f32, r: f32, ramp: i32, shade: i32) {
-    let cx = ((x - y) * 16.0).to_i32() + 1280
-    let cy = ((x + y) * 8.0).to_i32()
-    let rx = (r * 22.0).to_i32()
+    let k = gfx.K
+    let gw = GW * k
+    let cx = ((x - y) * 16.0 * k.to_f32()).to_i32() + 1280 * k
+    let cy = ((x + y) * 8.0 * k.to_f32()).to_i32()
+    let rx = (r * 22.0 * k.to_f32()).to_i32()
     let ry = rx / 2
     let salt = (a.rnd() * 900.0).to_u32()
     for j in -ry..=ry {
         for i in -rx..=rx {
             let px = cx + i
             let py = cy + j
-            if px < 0 || py < 0 || px >= GW || py >= GH { continue }
+            if px < 0 || py < 0 || px >= gw || py >= GH * k { continue }
             let d = std.f32.sqrt((i * i).to_f32() + (j * j * 4).to_f32()) / rx.to_f32()
-            let k = sim.noise(px.to_f32() * 0.21, py.to_f32() * 0.42, salt)
-            if d > 0.35 + k * 0.65 { continue }
-            let at = (py * GW + px).to_u64()
+            let n = sim.noise(px.to_f32() * 0.11, py.to_f32() * 0.22, salt)
+            if d > 0.35 + n * 0.65 { continue }
+            let at = (py * gw + px).to_u64()
             let old = a.ground[at]
             if old == 0 || (old >> 3).to_i32() == gfx.R_WATER { continue }
             if ramp < 0 {
                 if gfx.bayer(px, py) < 13 - (d * 9.0).to_i32() { a.ground[at] = gfx.darker(old, shade) }
             } else if gfx.bayer(px, py) < 14 - (d * 8.0).to_i32() {
-                a.ground[at] = gfx.col(ramp, shade + (k * 2.0).to_i32())
+                a.ground[at] = gfx.col(ramp, shade + (n * 2.0).to_i32())
             }
         }
     }
