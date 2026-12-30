@@ -1,0 +1,74 @@
+/// The Pulse: mining wakes the dead god, and its antibodies hunt whoever took the most.
+namespace sim
+
+/// Mining raises the pulse. `amount` is in Ichor.
+pub fn World.disturb(mut w: World, owner: i32, amount: i32) {
+    let crowd = std.f32.max(w.players.len().to_f32(), 2.0)
+    w.pulse = std.f32.min(w.pulse + amount.to_f32() * 0.0085 / crowd, 100.0)
+    if owner < BODY { w.players[owner.to_u64()].greed += amount }
+}
+
+fn World.run_pulse(mut w: World) {
+    // Judge before decay: a full pulse must reach the heartbeat.
+    let now: i32 = (w.pulse / 25.0).to_i32()
+    w.pulse = std.f32.max(w.pulse - 0.0004, 0.0)
+    if now <= w.stage { return }
+    w.stage = now
+    let boost = w.beats * 2
+    let .Some(victim) = w.greediest() else { return }
+    match now {
+        1 => w.awaken(victim, 4 + boost, 0, 0, 0)
+        2 => w.awaken(victim, 5 + boost, 2 + w.beats, 0, 0)
+        3 => w.awaken(victim, 6 + boost, 3 + w.beats, 1 + w.beats, 0)
+        _ => {
+            w.emit(Ev { what: .Heartbeat, x: 40.0, y: 40.0 })
+            w.awaken(victim, 6 + boost, 2 + w.beats, 2 + w.beats, 1)
+            // The quake cracks every building but never fells one, and worse each time.
+            for i in 0..w.ents.len() {
+                let e = w.ents[i]
+                if e.live && e.owner < BODY && rules.is_building(e.kind) { w.ents[i].hp = std.num.max(e.hp - rules.def(e.kind).hp * (w.beats + 1) / 12, 1) }
+            }
+            w.beats += 1
+            w.pulse = 15.0
+            w.stage = 0
+        }
+    }
+    w.players[victim].greed = 0
+    if now < 4 { w.emit(Ev { what: .Stage, x: w.players[victim].home_x, y: w.players[victim].home_y, a: now, owner: victim.to_i32() }) }
+}
+
+fn World.greediest(w: World) -> Option<u64> {
+    let best: i32 = -1
+    let hit: Option<u64> = .None
+    for p in 0..w.players.len() {
+        if w.players[p].alive && w.players[p].greed > best { best = w.players[p].greed; hit = .Some(p) }
+    }
+    hit
+}
+
+/// Sends antibodies from the pore closest to the victim. Destroyed pores stay silent.
+fn World.awaken(mut w: World, victim: u64, phages: i32, spitters: i32, macros: i32, wardens: i32) {
+    let hx = w.players[victim].home_x
+    let hy = w.players[victim].home_y
+    let best: f32 = 9999.0
+    let ox: f32 = 0.0
+    let oy: f32 = 0.0
+    for e in w.ents {
+        if e.live && e.kind == rules.PORE && dist(e.x, e.y, hx, hy) < best { best = dist(e.x, e.y, hx, hy); ox = e.x; oy = e.y }
+    }
+    if best > 9000.0 { return }
+    let batch = [(rules.PHAGE, phages), (rules.SPITTER, spitters), (rules.MACRO, macros), (rules.WARDEN, wardens)]
+    let n: i32 = 0
+    for b in 0..batch.len() {
+        let (kind, count) = batch[b]
+        for _ in 0..count {
+            let a = n.to_f32() * 2.4
+            let r = 1.8 + n.to_f32() * 0.12
+            n += 1
+            let (fx, fy) = w.nearest_free(ox + std.f32.cos(a) * r, oy + std.f32.sin(a) * r)
+            let u = w.spawn(kind, BODY, fx.to_f32() + 0.5, fy.to_f32() + 0.5)
+            let .Some(i) = w.find(u) else { continue }
+            w.send(i, O_AMOVE, hx, hy)
+        }
+    }
+}

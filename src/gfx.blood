@@ -1,0 +1,390 @@
+/// Software renderer: a 640x360 framebuffer of palette indices.
+/// The palette is 32 ramps of 8 shades (dark to light), so darkening a pixel is one subtraction.
+namespace gfx
+
+pub const W: i32 = 640
+pub const H: i32 = 360
+
+// Ramps. An index is ramp * 8 + shade.
+pub const R_BASE: i32 = 0
+pub const R_TEAM: i32 = 1
+pub const R_STEEL: i32 = 2
+pub const R_IRON: i32 = 3
+pub const R_BONE: i32 = 4
+pub const R_GOLD: i32 = 5
+pub const R_RUST: i32 = 6
+pub const R_BLOOD: i32 = 7
+pub const R_VEIN: i32 = 8
+pub const R_GROUND_A: i32 = 9
+pub const R_GROUND_B: i32 = 10
+pub const R_GROUND_C: i32 = 11
+pub const R_TEAL: i32 = 12
+pub const R_BLUE: i32 = 13
+pub const R_GREEN: i32 = 14
+pub const R_VIOLET: i32 = 15
+pub const R_FIRE: i32 = 16
+pub const R_WHITE: i32 = 17
+pub const R_SKIN: i32 = 18
+pub const R_LEATHER: i32 = 19
+pub const R_PALE: i32 = 20
+pub const R_MARK: i32 = 21
+pub const R_LIQUID: i32 = 22
+pub const R_PANEL: i32 = 23
+pub const R_PLAYER: i32 = 24
+pub const R_BODY: i32 = 28
+pub const R_TEXT: i32 = 29
+pub const R_ORANGE: i32 = 30
+
+/// Sprite index for a ground shadow; index 0 is transparent.
+pub const SHADOW: u8 = 1
+
+pub fn col(ramp: i32, shade: i32) -> u8 { (ramp * 8 + std.num.clamp(shade, 0, 7)).to_u8() }
+
+pub const BAYER: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// Ordered-dither threshold in 0..16.
+@inline
+pub fn bayer(x: i32, y: i32) -> i32 { BAYER[((y & 3) * 4 + (x & 3)).to_u64()] }
+
+@derive(Copy)
+pub struct Sprite {
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub ox: i32 = 0
+    pub oy: i32 = 0
+    pub off: i32 = 0
+}
+
+pub struct Fb {
+    pub px: Vec<u8>
+    pub base: Vec<u32>
+    pub pal: Vec<u32>
+    pub cx0: i32
+    pub cy0: i32
+    pub cx1: i32
+    pub cy1: i32
+}
+
+fn rgb(r: f32, g: f32, b: f32) -> u32 {
+    0xff000000 | byte(b) << 16 | byte(g) << 8 | byte(r)
+}
+
+fn byte(v: f32) -> u32 { std.f32.clamp(v, 0.0, 255.0).to_u32() }
+
+fn chan(c: u32, s: u32) -> f32 { ((c >> s) & 255).to_f32() }
+
+/// Blends two 0xRRGGBB colours.
+pub fn mix_hex(a: u32, b: u32, t: f32) -> u32 {
+    rgb(
+        std.f32.lerp(chan(a, 16), chan(b, 16), t),
+        std.f32.lerp(chan(a, 8), chan(b, 8), t),
+        std.f32.lerp(chan(a, 0), chan(b, 0), t),
+    )
+}
+
+pub fn Fb.new() -> Fb {
+    let fb = Fb {
+        px: Vec.filled<u8>((W * H).to_u64(), 0u8),
+        base: Vec.filled<u32>(256, 0xff000000u32),
+        pal: Vec.filled<u32>(256, 0xff000000u32),
+        cx0: 0, cy0: 0, cx1: W, cy1: H,
+    }
+    fb.ramp(R_BASE, 0x000000, 0x4a4650, 0xb8b4c0)
+    fb.ramp(R_TEAM, 0x400040, 0xff00ff, 0xffc0ff)
+    fb.ramp(R_STEEL, 0x14161e, 0x646c7c, 0xd8e2ec)
+    fb.ramp(R_IRON, 0x0c0a10, 0x3a3844, 0x8c8a9a)
+    fb.ramp(R_BONE, 0x241a18, 0x9a8468, 0xf6ead0)
+    fb.ramp(R_GOLD, 0x2a1406, 0xb07a1c, 0xfff0a0)
+    fb.ramp(R_RUST, 0x1a0c08, 0x7e4422, 0xe09a5a)
+    fb.ramp(R_BLOOD, 0x1c0208, 0xa81024, 0xff7a6a)
+    fb.ramp(R_VEIN, 0x26060e, 0x8a1020, 0xff5a40)
+    fb.ramp(R_GROUND_A, 0x140c12, 0x5a3c40, 0xae8c80)
+    fb.ramp(R_GROUND_B, 0x100a10, 0x44343c, 0x8c7474)
+    fb.ramp(R_GROUND_C, 0x1c1210, 0x7c6450, 0xd6c09c)
+    fb.ramp(R_TEAL, 0x04181c, 0x16848a, 0xa0fff0)
+    fb.ramp(R_BLUE, 0x080c2c, 0x2c58b8, 0xa8d8ff)
+    fb.ramp(R_GREEN, 0x061808, 0x3a8c30, 0xd0ff90)
+    fb.ramp(R_VIOLET, 0x140828, 0x6a3cae, 0xe4b8ff)
+    fb.ramp(R_FIRE, 0x501008, 0xf07010, 0xfff8c0)
+    fb.ramp(R_WHITE, 0x303848, 0xa8b8d0, 0xffffff)
+    fb.ramp(R_SKIN, 0x24100c, 0xa06a4c, 0xf4c8a0)
+    fb.ramp(R_LEATHER, 0x0e0a0a, 0x4a342a, 0x9c7c60)
+    fb.ramp(R_PALE, 0x1e1428, 0x9a84a4, 0xfff0fa)
+    fb.ramp(R_MARK, 0x2c1804, 0xd09a28, 0xffffb0)
+    fb.ramp(R_LIQUID, 0x24020a, 0x7c0818, 0xe0303a)
+    fb.ramp(R_PANEL, 0x0a0608, 0x342228, 0x80605c)
+    fb.ramp(R_PLAYER, 0x2c0c04, 0xd8a01c, 0xfff4a8)
+    fb.ramp(R_PLAYER + 1, 0x04182c, 0x1890d0, 0xb0f4ff)
+    fb.ramp(R_PLAYER + 2, 0x0a2008, 0x48b030, 0xdcffa8)
+    fb.ramp(R_PLAYER + 3, 0x200a30, 0xa040d0, 0xf4c0ff)
+    fb.ramp(R_BODY, 0x2a0c1c, 0xc890a0, 0xfff0f0)
+    fb.ramp(R_TEXT, 0x2a1a18, 0xc0a890, 0xfff8e8)
+    fb.ramp(R_ORANGE, 0x2c0c04, 0xe06018, 0xffd090)
+    fb.ramp(31, 0x000000, 0x303030, 0xffffff)
+    fb.pal = fb.base.clone()
+    fb
+}
+
+pub fn Fb.ramp(mut fb: Fb, r: i32, dark: u32, mid: u32, light: u32) {
+    for s in 0i32..8 {
+        let t = s.to_f32() / 7.0
+        let c = if t < 0.55 { mix_hex(dark, mid, t / 0.55) } else { mix_hex(mid, light, (t - 0.55) / 0.45) }
+        fb.base[(r * 8 + s).to_u64()] = c
+    }
+}
+
+pub fn Fb.clip(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32) {
+    fb.cx0 = std.num.max(x0, 0)
+    fb.cy0 = std.num.max(y0, 0)
+    fb.cx1 = std.num.min(x1, W)
+    fb.cy1 = std.num.min(y1, H)
+}
+
+pub fn Fb.unclip(mut fb: Fb) { fb.clip(0, 0, W, H) }
+
+@inline
+pub fn Fb.dot(mut fb: Fb, x: i32, y: i32, c: u8) {
+    if x >= fb.cx0 && x < fb.cx1 && y >= fb.cy0 && y < fb.cy1 { fb.px[(y * W + x).to_u64()] = c }
+}
+
+pub fn Fb.rect(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, c: u8) {
+    let x0 = std.num.max(x, fb.cx0)
+    let x1 = std.num.min(x + w, fb.cx1)
+    for yy in std.num.max(y, fb.cy0)..std.num.min(y + h, fb.cy1) {
+        for xx in x0..x1 { fb.px[(yy * W + xx).to_u64()] = c }
+    }
+}
+
+pub fn Fb.frame(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, c: u8) {
+    fb.rect(x, y, w, 1, c)
+    fb.rect(x, y + h - 1, w, 1, c)
+    fb.rect(x, y, 1, h, c)
+    fb.rect(x + w - 1, y, 1, h, c)
+}
+
+/// Vertical gradient within one ramp, dithered.
+pub fn Fb.grad(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, ramp: i32, top: f32, bottom: f32) {
+    for j in 0i32..h {
+        let s = std.f32.lerp(top, bottom, j.to_f32() / h.to_f32())
+        for i in 0i32..w {
+            fb.dot(x + i, y + j, col(ramp, (s + bayer(x + i, y + j).to_f32() / 16.0).to_i32()))
+        }
+    }
+}
+
+/// Darkens every pixel of a rectangle by `n` shades.
+pub fn Fb.dim(mut fb: Fb, x: i32, y: i32, w: i32, h: i32, n: i32) {
+    for yy in std.num.max(y, fb.cy0)..std.num.min(y + h, fb.cy1) {
+        for xx in std.num.max(x, fb.cx0)..std.num.min(x + w, fb.cx1) {
+            let i = (yy * W + xx).to_u64()
+            fb.px[i] = darker(fb.px[i], n)
+        }
+    }
+}
+
+pub fn Fb.line(mut fb: Fb, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+    let dx = std.num.max(x1 - x0, x0 - x1)
+    let dy = std.num.max(y1 - y0, y0 - y1)
+    let n = std.num.max(dx, dy)
+    if n > 2000 { return }
+    if n == 0 { fb.dot(x0, y0, c); return }
+    for i in 0..=n { fb.dot(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, c) }
+}
+
+/// Ellipse outline, for selection rings.
+pub fn Fb.ring(mut fb: Fb, cx: i32, cy: i32, rx: i32, ry: i32, c: u8) {
+    let n = std.num.max(16, rx * 5)
+    for i in 0i32..n {
+        let a = i.to_f32() * std.f32.TAU / n.to_f32()
+        fb.dot(
+            cx + std.f32.round(std.f32.cos(a) * rx.to_f32()).to_i32(),
+            cy + std.f32.round(std.f32.sin(a) * ry.to_f32()).to_i32(),
+            c,
+        )
+    }
+}
+
+/// Filled disc whose pixels appear with density `fill` (0..16).
+pub fn Fb.disc(mut fb: Fb, cx: i32, cy: i32, r: i32, c: u8, fill: i32) {
+    for y in -r..=r {
+        for x in -r..=r {
+            if x * x + y * y <= r * r + r / 2 && bayer(cx + x, cy + y) < fill { fb.dot(cx + x, cy + y, c) }
+        }
+    }
+}
+
+/// Draws a sprite. `team` replaces the team ramp; `light` shifts shades; `fill` below 16 dithers it.
+pub fn Fb.blit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, team: i32, light: i32, fill: i32) {
+    let bx = x - s.ox
+    let by = y - s.oy
+    let i0 = std.num.max(0, fb.cx0 - bx)
+    let i1 = std.num.min(s.w, fb.cx1 - bx)
+    for j in std.num.max(0, fb.cy0 - by)..std.num.min(s.h, fb.cy1 - by) {
+        for i in i0..i1 {
+            let p = atlas[(s.off + j * s.w + i).to_u64()]
+            if p == 0 { continue }
+            let d = ((by + j) * W + bx + i).to_u64()
+            if fill < 16 && bayer(bx + i, by + j) >= fill { continue }
+            if p == SHADOW { fb.px[d] = darker(fb.px[d], 2); continue }
+            let q = if p >> 3 == R_TEAM.to_u8() { (team * 8).to_u8() + (p & 7) } else { p }
+            fb.px[d] = if light == 0 { q } else if light > 0 { lighter(q, light) } else { darker(q, -light) }
+        }
+    }
+}
+
+/// Draws a sprite scaled down or up into a w x h box, for icons.
+pub fn Fb.blit_fit(mut fb: Fb, atlas: [u8], s: Sprite, x: i32, y: i32, w: i32, h: i32, team: i32, light: i32) {
+    let k = std.f32.max(s.w.to_f32() / w.to_f32(), s.h.to_f32() / h.to_f32())
+    if k <= 0.0 { return }
+    let dw = (s.w.to_f32() / k).to_i32()
+    let dh = (s.h.to_f32() / k).to_i32()
+    for j in 0i32..dh {
+        for i in 0i32..dw {
+            let sx = std.num.min((i.to_f32() * k).to_i32(), s.w - 1)
+            let sy = std.num.min((j.to_f32() * k).to_i32(), s.h - 1)
+            let p = atlas[(s.off + sy * s.w + sx).to_u64()]
+            if p <= SHADOW { continue }
+            let q = if p >> 3 == R_TEAM.to_u8() { (team * 8).to_u8() + (p & 7) } else { p }
+            fb.dot(x + (w - dw) / 2 + i, y + (h - dh) / 2 + j, if light < 0 { darker(q, -light) } else { q })
+        }
+    }
+}
+
+/// Writes the visible frame as RGBA words.
+pub fn Fb.present(fb: Fb, mut out: [u32]) {
+    let n = std.num.min(out.len(), fb.px.len())
+    for i in 0..n { out[i] = fb.pal[fb.px[i].to_u64()] }
+}
+
+/// Advances palette animation. `beat` is the heartbeat envelope (0..1), `pulse` the alarm level (0..1).
+pub fn Fb.animate(mut fb: Fb, t: f32, beat: f32, pulse: f32) {
+    for s in 0i32..8 {
+        let k = s.to_f32() / 7.0
+        let glow = std.f32.clamp(k * (0.45 + pulse * 0.4) + beat * k * (0.35 + pulse * 0.5), 0.0, 1.0)
+        fb.pal[(R_VEIN * 8 + s).to_u64()] = if glow < 0.5 {
+            mix_hex(0x1c060c, 0xa01424, glow * 2.0)
+        } else {
+            mix_hex(0xa01424, 0xffa070, glow * 2.0 - 1.0)
+        }
+        let w = 0.5 + 0.5 * std.f32.sin(t * 1.6 - s.to_f32() * 0.8)
+        fb.pal[(R_LIQUID * 8 + s).to_u64()] = mix_hex(0x3a0410, 0xd02430, std.f32.clamp(k * 0.55 + w * 0.22 + beat * 0.15, 0.0, 1.0))
+    }
+}
+
+@inline
+pub fn darker(p: u8, n: i32) -> u8 {
+    let s = (p & 7).to_i32() - n
+    if s <= 0 { return if n >= 7 { 0 } else { p & 248 } }
+    (p & 248) + s.to_u8()
+}
+
+@inline
+pub fn lighter(p: u8, n: i32) -> u8 { (p & 248) + std.num.min((p & 7).to_i32() + n, 7).to_u8() }
+
+// ── Text ───────────────────────────────────────────────────────────────────────────────────────
+
+/// 5x8 glyphs, one byte per column, lowest bit on top: ASCII 32..126, then äöüÄÖÜß·
+const FONT: [u8; 515] = [
+    0,0,0,0,0, 0,0,0x5F,0,0, 0,7,0,7,0, 0x14,0x7F,0x14,0x7F,0x14, 0x24,0x2A,0x7F,0x2A,0x12, 0x23,0x13,0x08,0x64,0x62,
+    0x36,0x49,0x56,0x20,0x50, 0,0,7,0,0, 0,0x1C,0x22,0x41,0, 0,0x41,0x22,0x1C,0, 0x2A,0x1C,0x7F,0x1C,0x2A, 8,8,0x3E,8,8,
+    0,0xA0,0x60,0,0, 8,8,8,8,0, 0,0x60,0x60,0,0, 0x20,0x10,8,4,2, 0x3E,0x51,0x49,0x45,0x3E, 0,0x42,0x7F,0x40,0,
+    0x62,0x51,0x49,0x49,0x46, 0x22,0x41,0x49,0x49,0x36, 0x18,0x14,0x12,0x7F,0x10, 0x27,0x45,0x45,0x45,0x39, 0x3C,0x4A,0x49,0x49,0x30,
+    0x01,0x71,0x09,0x05,0x03, 0x36,0x49,0x49,0x49,0x36, 0x06,0x49,0x49,0x29,0x1E, 0,0x36,0x36,0,0, 0,0xB6,0x76,0,0,
+    8,0x14,0x22,0x41,0, 0x14,0x14,0x14,0x14,0x14, 0,0x41,0x22,0x14,8, 2,1,0x51,9,6, 0x32,0x49,0x79,0x41,0x3E,
+    0x7E,0x11,0x11,0x11,0x7E, 0x7F,0x49,0x49,0x49,0x36, 0x3E,0x41,0x41,0x41,0x22, 0x7F,0x41,0x41,0x22,0x1C, 0x7F,0x49,0x49,0x49,0x41,
+    0x7F,9,9,9,1, 0x3E,0x41,0x49,0x49,0x7A, 0x7F,8,8,8,0x7F, 0,0x41,0x7F,0x41,0, 0x20,0x40,0x41,0x3F,1, 0x7F,8,0x14,0x22,0x41,
+    0x7F,0x40,0x40,0x40,0x40, 0x7F,2,0x0C,2,0x7F, 0x7F,4,8,0x10,0x7F, 0x3E,0x41,0x41,0x41,0x3E, 0x7F,9,9,9,6,
+    0x3E,0x41,0x51,0x21,0x5E, 0x7F,9,0x19,0x29,0x46, 0x46,0x49,0x49,0x49,0x31, 1,1,0x7F,1,1, 0x3F,0x40,0x40,0x40,0x3F,
+    0x1F,0x20,0x40,0x20,0x1F, 0x3F,0x40,0x38,0x40,0x3F, 0x63,0x14,8,0x14,0x63, 7,8,0x70,8,7, 0x61,0x51,0x49,0x45,0x43,
+    0,0x7F,0x41,0x41,0, 2,4,8,0x10,0x20, 0,0x41,0x41,0x7F,0, 4,2,1,2,4, 0x40,0x40,0x40,0x40,0x40, 0,1,2,4,0,
+    0x20,0x54,0x54,0x54,0x78, 0x7F,0x48,0x44,0x44,0x38, 0x38,0x44,0x44,0x44,0x20, 0x38,0x44,0x44,0x48,0x7F, 0x38,0x54,0x54,0x54,0x18,
+    8,0x7E,9,1,2, 0x18,0xA4,0xA4,0xA4,0x7C, 0x7F,8,4,4,0x78, 0,0x44,0x7D,0x40,0, 0x40,0x80,0x84,0x7D,0, 0x7F,0x10,0x28,0x44,0,
+    0,0x41,0x7F,0x40,0, 0x7C,4,0x18,4,0x78, 0x7C,8,4,4,0x78, 0x38,0x44,0x44,0x44,0x38, 0xFC,0x24,0x24,0x24,0x18,
+    0x18,0x24,0x24,0x24,0xFC, 0x7C,8,4,4,8, 0x48,0x54,0x54,0x54,0x20, 4,0x3F,0x44,0x40,0x20, 0x3C,0x40,0x40,0x20,0x7C,
+    0x1C,0x20,0x40,0x20,0x1C, 0x3C,0x40,0x30,0x40,0x3C, 0x44,0x28,0x10,0x28,0x44, 0x1C,0xA0,0xA0,0xA0,0x7C, 0x44,0x64,0x54,0x4C,0x44,
+    0,8,0x36,0x41,0, 0,0,0x7F,0,0, 0,0x41,0x36,8,0, 0x10,8,8,0x10,8,
+    0x20,0x55,0x54,0x55,0x78, 0x38,0x45,0x44,0x45,0x38, 0x3C,0x41,0x40,0x21,0x7C, 0x79,0x14,0x12,0x14,0x79, 0x3D,0x42,0x42,0x42,0x3D,
+    0x3D,0x40,0x40,0x40,0x3D, 0x7E,1,0x49,0x56,0x20, 0,0,0x18,0,0,
+]
+
+/// Reads one glyph number and its byte length at `i`.
+fn glyph(b: [u8], i: u64) -> (u64, u64) {
+    let c = b[i]
+    if c < 0x80 { return (if c < 32 { 0 } else { std.num.min(c.to_u64() - 32, 94) }, 1) }
+    if c == 0xC3 && i + 1 < b.len() {
+        let g: u64 = match b[i + 1] { 0xA4 => 95, 0xB6 => 96, 0xBC => 97, 0x84 => 98, 0x96 => 99, 0x9C => 100, 0x9F => 101, _ => 31 }
+        return (g, 2)
+    }
+    if c == 0xC2 { return (102, 2) }
+    // En dash and typographic quotes.
+    if c == 0xE2 && i + 2 < b.len() { return (if b[i + 2] < 0x98 { 13 } else { 2 }, 3) }
+    (31, 1)
+}
+
+/// First and one-past-last inked column.
+fn extent(g: u64) -> (u64, u64) {
+    let a: u64 = 0
+    let z: u64 = 5
+    while a < 5 && FONT[g * 5 + a] == 0 { a += 1 }
+    if a == 5 { return (0, 2) }
+    while z > a && FONT[g * 5 + z - 1] == 0 { z -= 1 }
+    (a, z)
+}
+
+pub fn text_width(s: str) -> i32 {
+    let b: [u8] = s
+    let i: u64 = 0
+    let w: i32 = 0
+    while i < b.len() {
+        let (g, n) = glyph(b, i)
+        let (a, z) = extent(g)
+        w += (z - a).to_i32() + 1
+        i += n
+    }
+    w
+}
+
+/// Draws text at integer scale `k`; returns the x after the last glyph.
+pub fn Fb.text_scaled(mut fb: Fb, s: str, x: i32, y: i32, c: u8, k: i32) -> i32 {
+    let b: [u8] = s
+    let i: u64 = 0
+    let px = x
+    while i < b.len() {
+        let (g, n) = glyph(b, i)
+        let (a, z) = extent(g)
+        for cx in a..z {
+            let bits = FONT[g * 5 + cx]
+            for r in 0i32..8 {
+                if (bits >> r.to_u8()) & 1 == 1 {
+                    if k == 1 { fb.dot(px, y + r, c) } else { fb.rect(px, y + r * k, k, k, c) }
+                }
+            }
+            px += k
+        }
+        px += k
+        i += n
+    }
+    px
+}
+
+/// Text with a drop shadow.
+pub fn Fb.text(mut fb: Fb, s: str, x: i32, y: i32, c: u8) -> i32 {
+    let _ = fb.text_scaled(s, x + 1, y + 1, 0, 1)
+    fb.text_scaled(s, x, y, c, 1)
+}
+
+pub fn Fb.text_mid(mut fb: Fb, s: str, x: i32, y: i32, c: u8) { let _ = fb.text(s, x - text_width(s) / 2, y, c) }
+
+pub fn Fb.text_right(mut fb: Fb, s: str, x: i32, y: i32, c: u8) { let _ = fb.text(s, x - text_width(s), y, c) }
+
+/// Word-wrapped text; returns the y below the last line.
+pub fn Fb.text_wrap(mut fb: Fb, s: str, x: i32, y: i32, w: i32, c: u8) -> i32 {
+    let cy = y
+    let cx = x
+    for word in s.split(" ") {
+        let n = text_width(word)
+        if cx > x && cx + n > x + w { cx = x; cy += 10 }
+        cx = fb.text(word, cx, cy, c) + 2
+    }
+    cy + 10
+}

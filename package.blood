@@ -1,0 +1,9 @@
+/// ICHOR: isometrisches Retro-RTS. Rein rechnend, ohne Importe: der Browser reicht nur Eingaben, Pixel und Töne durch.
+Package {
+    name: "ichor"
+    src: "src"
+    entry: "ichor.root"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["ic_*"] }
+}

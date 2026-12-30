@@ -1,0 +1,240 @@
+/// Commands. The human interface and the computer players give orders only through these functions.
+namespace sim
+
+/// Orders a group to a point, spread out around it.
+pub fn World.order_move(mut w: World, group: [u32], order: i32, x: f32, y: f32) {
+    let n: i32 = 0
+    for r in group {
+        let .Some(i) = w.find(r) else { continue }
+        if rules.is_building(w.ents[i].kind) { continue }
+        let (ox, oy) = slot(n)
+        n += 1
+        let gx = std.f32.clamp(x + ox, 1.0, N.to_f32() - 1.0)
+        let gy = std.f32.clamp(y + oy, 1.0, N.to_f32() - 1.0)
+        if !rules.def(w.ents[i].kind).air && !w.free(gx.to_i32(), gy.to_i32()) {
+            let (fx, fy) = w.nearest_free(gx, gy)
+            gx = fx.to_f32() + 0.5
+            gy = fy.to_f32() + 0.5
+        }
+        w.send(i, order, gx, gy)
+    }
+}
+
+/// The n-th place of a sunflower formation.
+fn slot(n: i32) -> (f32, f32) {
+    let a = n.to_f32() * 2.39996
+    let r = 0.62 * std.f32.sqrt(n.to_f32())
+    (std.f32.cos(a) * r, std.f32.sin(a) * r)
+}
+
+pub fn World.order_attack(mut w: World, group: [u32], target: u32) {
+    let .Some(t) = w.find(target) else { return }
+    for r in group {
+        let .Some(i) = w.find(r) else { continue }
+        if rules.is_building(w.ents[i].kind) || i == t { continue }
+        if w.can_hit(i, t) {
+            w.send(i, O_ATTACK, w.ents[t].x, w.ents[t].y)
+            w.ents[i].target = target
+        } else {
+            w.send(i, O_AMOVE, w.ents[t].x, w.ents[t].y)
+        }
+    }
+}
+
+/// Workers mine at a tile; everyone else walks there.
+pub fn World.order_gather(mut w: World, group: [u32], x: i32, y: i32) {
+    for r in group {
+        let .Some(i) = w.find(r) else { continue }
+        if rules.is_worker(w.ents[i].kind) { w.gather_at(i, x, y) } else { w.order_move([r], O_MOVE, x.to_f32() + 0.5, y.to_f32() + 0.5) }
+    }
+}
+
+/// Workers build a site or repair a building.
+pub fn World.order_build(mut w: World, group: [u32], target: u32) {
+    let .Some(t) = w.find(target) else { return }
+    for r in group {
+        let .Some(i) = w.find(r) else { continue }
+        if !rules.is_worker(w.ents[i].kind) { continue }
+        w.send(i, O_BUILD, w.ents[t].x, w.ents[t].y)
+        w.ents[i].target = target
+    }
+}
+
+pub fn World.order_return(mut w: World, group: [u32]) {
+    for r in group {
+        let .Some(i) = w.find(r) else { continue }
+        if rules.is_worker(w.ents[i].kind) && w.ents[i].cargo > 0 { w.ents[i].order = O_RETURN; w.replan(i) }
+    }
+}
+
+pub fn World.order_stop(mut w: World, group: [u32], hold: bool) {
+    for r in group {
+        let .Some(i) = w.find(r) else { continue }
+        if rules.is_building(w.ents[i].kind) { continue }
+        w.idle(i)
+        if hold { w.ents[i].order = O_HOLD }
+    }
+}
+
+pub fn World.set_rally(mut w: World, r: u32, x: f32, y: f32) {
+    let .Some(i) = w.find(r) else { return }
+    if !rules.is_building(w.ents[i].kind) { return }
+    w.ents[i].tx = std.f32.clamp(x, 0.5, N.to_f32() - 0.5)
+    w.ents[i].ty = std.f32.clamp(y, 0.5, N.to_f32() - 0.5)
+}
+
+/// Whether a building fits with its top-left corner at (x, y).
+pub fn World.can_place(w: World, kind: i32, x: i32, y: i32) -> bool {
+    let s = rules.def(kind).size
+    let well = rules.building_role(kind) == rules.B_WELL
+    let on_well = false
+    for k in w.wells {
+        if k.0 == x && k.1 == y { on_well = true } else if x < k.0 + 2 && x + s > k.0 && y < k.1 + 2 && y + s > k.1 { return false }
+    }
+    if well != on_well { return false }
+    for ty in y..y + s { for tx in x..x + s { if !w.free(tx, ty) { return false } } }
+    // Main buildings keep a little distance from crystals.
+    if rules.building_role(kind) == rules.B_HQ {
+        for ty in y - 1..y + s + 1 {
+            for tx in x - 1..x + s + 1 { if inside(tx, ty) && w.tiles[at(tx, ty)] == T_CRYSTAL { return false } }
+        }
+    }
+    true
+}
+
+fn World.afford(w: World, p: u64, ichor: i32, mark: i32) -> i32 {
+    if w.players[p].ichor < ichor { return NO_ICHOR }
+    if w.players[p].mark < mark { return NO_MARK }
+    OK
+}
+
+/// Pays for a building, stakes out its site and sends the workers of `group`.
+pub fn World.build(mut w: World, owner: i32, group: [u32], role: i32, x: i32, y: i32) -> i32 {
+    let p = owner.to_u64()
+    let kind = rules.building(w.players[p].faction, role)
+    let d = rules.def(kind)
+    if !w.has(owner, rules.building_needs(role)) { return NO_TECH }
+    let money = w.afford(p, d.ichor, d.mark)
+    if money != OK { return money }
+    if !w.can_place(kind, x, y) { return BAD_PLACE }
+    let site = w.erect(kind, owner, x, y, false)
+    if site == 0 { return BAD_PLACE }
+    w.players[p].ichor -= d.ichor
+    w.players[p].mark -= d.mark
+    w.order_build(group, site)
+    w.emit(Ev { what: .Placed, x: x.to_f32() + 1.0, y: y.to_f32() + 1.0, a: kind, owner })
+    OK
+}
+
+/// Queues a unit.
+pub fn World.train(mut w: World, r: u32, kind: i32) -> i32 {
+    let .Some(i) = w.find(r) else { return NOT_READY }
+    let e = w.ents[i]
+    let role = rules.unit_role(kind)
+    if !e.done || role < 0 || rules.building_role(e.kind) != rules.trained_at(role) { return NOT_READY }
+    if !w.has(e.owner, rules.unit_needs(role)) { return NO_TECH }
+    if w.queues[i].len() >= 5 { return QUEUE_FULL }
+    let p = e.owner.to_u64()
+    let d = rules.def(kind)
+    let money = w.afford(p, d.ichor, d.mark)
+    if money != OK { return money }
+    if w.players[p].used + d.supply > w.players[p].cap { return NO_SUPPLY }
+    w.players[p].ichor -= d.ichor
+    w.players[p].mark -= d.mark
+    w.players[p].used += d.supply
+    w.queues[i].push(kind)
+    OK
+}
+
+/// Starts weapon or armour research.
+pub fn World.research(mut w: World, r: u32, what: i32) -> i32 {
+    let .Some(i) = w.find(r) else { return NOT_READY }
+    let e = w.ents[i]
+    if !e.done || rules.building_role(e.kind) != rules.B_TECH { return NOT_READY }
+    let p = e.owner.to_u64()
+    let level = if what == R_WEAPON { w.players[p].weapon } else { w.players[p].armor }
+    if level >= 2 { return NO_TECH }
+    // One laboratory per topic at a time.
+    for j in 0..w.ents.len() {
+        if w.ents[j].live && w.ents[j].owner == e.owner { for q in w.queues[j] { if q == what { return QUEUE_FULL } } }
+    }
+    let cost = research_cost(level)
+    let money = w.afford(p, cost, cost)
+    if money != OK { return money }
+    w.players[p].ichor -= cost
+    w.players[p].mark -= cost
+    w.queues[i].push(what)
+    OK
+}
+
+/// Takes the last job off a queue, or tears down a site, and refunds it.
+pub fn World.cancel(mut w: World, r: u32) {
+    let .Some(i) = w.find(r) else { return }
+    let e = w.ents[i]
+    if e.owner >= BODY { return }
+    let p = e.owner.to_u64()
+    if !e.done {
+        let d = rules.def(e.kind)
+        w.players[p].ichor += d.ichor * 3 / 4
+        w.players[p].mark += d.mark * 3 / 4
+        w.kill(i)
+        w.players[p].losses -= 1
+        return
+    }
+    let q = w.queues[i].pop() ?? -1
+    if q < 0 { return }
+    if w.queues[i].len() == 0 { w.ents[i].work = 0 }
+    if q < 100 {
+        let d = rules.def(q)
+        w.players[p].ichor += d.ichor
+        w.players[p].mark += d.mark
+    } else {
+        let cost = research_cost(if q == R_WEAPON { w.players[p].weapon } else { w.players[p].armor })
+        w.players[p].ichor += cost
+        w.players[p].mark += cost
+    }
+    w.recount()
+}
+
+pub const LITANY_RADIUS: f32 = 5.0
+pub const DEBRIS_RADIUS: f32 = 3.0
+
+/// Whether the faction power could be used now, as a command answer.
+pub fn World.power_state(w: World, owner: i32) -> i32 {
+    let p = owner.to_u64()
+    if !w.has(owner, rules.B_TECH) { return NO_TECH }
+    if w.players[p].power_cd > 0 { return NOT_READY }
+    w.afford(p, 0, rules.PRICE_POWER)
+}
+
+/// Calls the faction power down on a point.
+pub fn World.power(mut w: World, owner: i32, x: f32, y: f32) -> i32 {
+    let state = w.power_state(owner)
+    if state != OK { return state }
+    let p = owner.to_u64()
+    w.players[p].mark -= rules.PRICE_POWER
+    w.players[p].power_cd = 90 * rules.TPS
+    if w.players[p].faction == rules.SYNODE {
+        for i in 0..w.ents.len() {
+            let e = w.ents[i]
+            if !e.live || e.owner != owner || rules.is_building(e.kind) || dist(e.x, e.y, x, y) > LITANY_RADIUS { continue }
+            let d = rules.def(e.kind)
+            w.ents[i].hp = std.num.min(e.hp + 60 + d.hp / 4, d.hp)
+            w.ents[i].shield = 12 * rules.TPS
+        }
+        w.emit(Ev { what: .Litany, x, y, owner })
+    } else {
+        w.emit(Ev { what: .Debris, x, y, owner })
+        for k in 0i32..9 {
+            let a = w.frac() * std.f32.TAU
+            let r = std.f32.sqrt(w.frac()) * DEBRIS_RADIUS
+            let gx = x + std.f32.cos(a) * r
+            let gy = y + std.f32.sin(a) * r
+            w.shots.push(Shot {
+                x0: gx - 5.0, y0: gy + 1.0, z0: 14.0, x1: gx, y1: gy, t: 0, dur: 55 + k * 8, dmg: 60
+                bonus_vs: rules.STRUCTURE, bonus: 25, splash: 1.5, owner, from_ref: 0, target: 0, look: rules.P_SHELL
+            })
+        }
+    }
+    OK
+}

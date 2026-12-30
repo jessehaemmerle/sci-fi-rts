@@ -1,0 +1,294 @@
+namespace sim
+
+fn duel(seed: u32, map: i32) -> World { World.new(seed, map, [rules.SYNODE, rules.DRIFT], 1, false) }
+
+/// Steps with the human idle.
+fn run(mut w: World, ticks: i32) { for _ in 0..ticks { w.step(); w.events.clear() } }
+
+fn first(w: World, owner: i32, kind: i32) -> u32 {
+    for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == owner && w.ents[i].kind == kind { return w.ref_of(i) } }
+    0
+}
+
+fn slot_of(w: World, r: u32) -> u64 { w.find(r) ?? 9999 }
+
+fn everyone(w: World, owner: i32, kind: i32) -> Vec<u32> {
+    let v: Vec<u32> = []
+    for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == owner && w.ents[i].kind == kind { v.push(w.ref_of(i)) } }
+    v
+}
+
+test "every map connects all four bases" {
+    for map in 0i32..3 {
+        for seed in 1u32..13 {
+            let w = World.new(seed * 977, map, [0, 1, 0, 1], 1, false)
+            assert w.connected()
+            assert w.wells.len() == 8
+        }
+    }
+}
+
+test "bases are fair: every player starts with the same field" {
+    for map in 0i32..3 {
+        let w = World.new(42, map, [0, 1, 0, 1], 1, false)
+        let sums: Vec<i32> = []
+        for p in w.players {
+            let s: i32 = 0
+            for y in 0i32..N { for x in 0i32..N { if dist(p.home_x, p.home_y, x.to_f32() + 0.5, y.to_f32() + 0.5) < 11.0 { s += w.crystal[at(x, y)] } } }
+            sums.push(s)
+        }
+        assert sums[0] == 13000
+        assert sums[0] == sums[1] && sums[1] == sums[2] && sums[2] == sums[3]
+    }
+}
+
+test "workers bring home Ichor on their own" {
+    let w = duel(1, 0)
+    run(mut w, 30 * 60)
+    assert w.players[0].ichor > 500
+    assert w.players[0].mined > 200
+    assert w.pulse > 0.5
+}
+
+test "building costs money, needs its prerequisite and gets finished" {
+    let w = duel(2, 0)
+    let crew = everyone(w, 0, 0)
+    w.players[0].ichor = 1000
+    let hx = w.players[0].home_x.to_i32()
+    let hy = w.players[0].home_y.to_i32()
+    let spot: (i32, i32) = (0, 0)
+    for y in hy - 8..hy + 8 { for x in hx - 8..hx + 8 { if w.roomy(17, x, y, 3) { spot = (x, y) } } }
+    assert w.build(0, crew, rules.B_BARRACKS, spot.0, spot.1) == NO_TECH
+    assert w.build(0, crew, rules.B_SUPPLY, spot.0, spot.1) == OK
+    assert w.players[0].ichor == 1000 - rules.def(15).ichor
+    assert w.build(0, crew, rules.B_SUPPLY, spot.0, spot.1) == BAD_PLACE
+    run(mut w, 30 * 25)
+    assert w.count(0, 15, true) == 1
+    assert w.players[0].cap == 18
+    let s = w.ents[slot_of(w, first(w, 0, 15))]
+    assert s.hp == rules.def(15).hp
+}
+
+test "wells take only extractors, and extractors only wells" {
+    let w = duel(3, 0)
+    let k = w.wells[0]
+    assert w.can_place(16, k.0, k.1)
+    assert !w.can_place(16, k.0 + 1, k.1)
+    assert !w.can_place(15, k.0, k.1)
+    assert !w.can_place(17, k.0 - 1, k.1 - 1)
+}
+
+test "training queues, refunds on cancel and respects supply" {
+    let w = duel(4, 0)
+    let hq = first(w, 0, 14)
+    w.players[0].ichor = 1000
+    for _ in 0..5 { assert w.train(hq, 0) == OK }
+    assert w.train(hq, 0) == QUEUE_FULL
+    assert w.players[0].ichor == 750
+    w.cancel(hq)
+    assert w.players[0].ichor == 800
+    assert w.train(hq, 1) == NOT_READY
+    run(mut w, 30 * 48)
+    assert w.count(0, 0, true) == 9
+    w.players[0].cap = 9
+    assert w.train(hq, 0) == NO_SUPPLY
+    w.players[0].ichor = 10
+    assert w.train(hq, 0) == NO_ICHOR
+}
+
+test "a unit walks around obstacles to its goal" {
+    let w = duel(5, 1)
+    let u = w.spawn(1, 0, w.players[0].home_x, w.players[0].home_y + 4.0)
+    let gx = w.players[1].home_x
+    let gy = w.players[1].home_y
+    w.players[0].human = true
+    w.order_move([u], O_MOVE, gx - 4.0, gy - 4.0)
+    let i = slot_of(w, u)
+    for _ in 0..30 * 60 {
+        w.step()
+        w.events.clear()
+        if !w.ents[i].live || dist(w.ents[i].x, w.ents[i].y, gx, gy) < 9.0 { break }
+        w.ents[i].hp = 95
+    }
+    assert w.ents[i].live && dist(w.ents[i].x, w.ents[i].y, gx, gy) < 9.0
+}
+
+test "a squad ordered to one point settles down without overlapping" {
+    let w = duel(6, 0)
+    let squad: Vec<u32> = []
+    for i in 0i32..12 { squad.push(w.spawn(1, 0, 38.0 + (i % 4).to_f32() * 0.7, 38.0 + (i / 4).to_f32() * 0.7)) }
+    w.order_move(squad, O_MOVE, 46.0, 42.0)
+    run(mut w, 30 * 14)
+    for a in squad {
+        let ea = w.ents[slot_of(w, a)]
+        assert ea.order == O_IDLE
+        assert dist(ea.x, ea.y, 46.0, 42.0) < 5.0
+        for b in squad { if a != b { let eb = w.ents[slot_of(w, b)]; assert dist(ea.x, ea.y, eb.x, eb.y) > 0.3 } }
+    }
+}
+
+test "combat: attackers kill, shields halve damage, splash spares friends" {
+    let w = duel(7, 0)
+    let a = w.spawn(1, 0, 40.0, 40.0)
+    let b = w.spawn(8, 1, 42.0, 40.0)
+    run(mut w, 30 * 20)
+    assert w.find(a).is_some()
+    assert w.find(b).is_none()
+    assert w.players[0].kills == 1
+    let t = slot_of(w, w.spawn(4, 0, 50.0, 50.0))
+    let s = Shot { x0: 0.0, y0: 0.0, z0: 0.0, x1: 50.0, y1: 50.0, t: 0, dur: 0, dmg: 43, bonus_vs: 0, bonus: 0, splash: 1.0, owner: 1, from_ref: 0, target: 0, look: 3 }
+    w.hurt(t, s, 100)
+    let full = rules.def(4).hp
+    assert w.ents[t].hp == full - 40
+    w.ents[t].shield = 50
+    w.hurt(t, s, 100)
+    assert w.ents[t].hp == full - 60
+    w.land(Shot { owner: 0, ..s })
+    assert w.ents[t].hp == full - 60
+}
+
+test "ground-only siege cannot be ordered to hit aircraft" {
+    let w = duel(8, 0)
+    let tank = w.spawn(5, 0, 40.0, 40.0)
+    let bird = w.spawn(13, 1, 44.0, 40.0)
+    w.order_attack([tank], bird)
+    assert w.ents[slot_of(w, tank)].order == O_AMOVE
+}
+
+test "old references never reach a unit that reuses the slot" {
+    let w = duel(9, 0)
+    let a = w.spawn(1, 0, 40.0, 40.0)
+    w.kill(slot_of(w, a))
+    let b = w.spawn(1, 0, 40.0, 40.0)
+    assert a % 1024 == b % 1024
+    assert w.find(a).is_none()
+    assert w.find(b).is_some()
+}
+
+test "the pulse wakes antibodies that hunt the greediest, and the heartbeat resets it" {
+    let w = duel(10, 0)
+    w.players[1].greed = 999
+    w.pulse = 25.5
+    w.step()
+    assert w.stage == 1
+    assert w.count(BODY, rules.PHAGE, true) == 4
+    let i = slot_of(w, first(w, BODY, rules.PHAGE))
+    assert dist(w.ents[i].tx, w.ents[i].ty, w.players[1].home_x, w.players[1].home_y) < 0.1
+    assert w.players[1].greed == 0
+    w.pulse = 100.0
+    w.step()
+    assert w.beats == 1 && w.pulse < 20.0
+    assert w.count(BODY, rules.WARDEN, true) == 1
+}
+
+test "silenced pores send nothing" {
+    let w = duel(11, 0)
+    for r in everyone(w, BODY, rules.PORE) { w.kill(slot_of(w, r)) }
+    w.pulse = 60.0
+    w.step()
+    assert w.count(BODY, rules.PHAGE, true) == 0
+}
+
+test "faction powers: litany heals and shields, debris wrecks, both need laboratory and marrow" {
+    let w = duel(12, 0)
+    assert w.power(0, 40.0, 40.0) == NO_TECH
+    let _ = w.erect(20, 0, 30, 40, true)
+    let _ = w.erect(28, 1, 50, 40, true)
+    w.players[0].mark = 0
+    assert w.power(0, 40.0, 40.0) == NO_MARK
+    w.players[0].mark = 500
+    w.players[1].mark = 500
+    let t = slot_of(w, w.spawn(4, 0, 40.0, 40.0))
+    w.ents[t].hp = 50
+    assert w.power(0, 40.0, 40.0) == OK
+    assert w.ents[t].hp == 110 + rules.def(4).hp / 4 && w.ents[t].shield > 0
+    assert w.power(0, 40.0, 40.0) == NOT_READY
+    w.ents[t].shield = 0
+    let shrine = slot_of(w, first(w, 0, 20))
+    let before = w.ents[shrine].hp
+    assert w.power(1, 31.0, 41.0) == OK
+    run(mut w, 200)
+    assert w.ents[shrine].hp < before
+}
+
+test "losing the last building loses the match" {
+    let w = duel(13, 0)
+    w.kill(slot_of(w, first(w, 1, 22)))
+    run(mut w, 31)
+    assert !w.players[1].alive
+    assert w.winner == 0
+}
+
+test "the same seed plays the same match" {
+    let a = World.new(77, 1, [0, 1, 1], 2, true)
+    let b = World.new(77, 1, [0, 1, 1], 2, true)
+    run(mut a, 5000)
+    run(mut b, 5000)
+    assert a.rng == b.rng && a.pulse == b.pulse && a.ents.len() == b.ents.len()
+    for i in 0..a.ents.len() { assert a.ents[i].x == b.ents[i].x && a.ents[i].hp == b.ents[i].hp }
+}
+
+/// Plays computer against computer until someone wins.
+fn watch(seed: u32, map: i32, factions: [i32], level: i32, minutes: i32) -> World {
+    let w = World.new(seed, map, factions, level, true)
+    for t in 0..minutes * 1800 {
+        w.step()
+        w.events.clear()
+        if w.winner >= 0 { break }
+        if t % 3600 == 3599 {
+            let line = "  $seed ${t / 1800 + 1}min puls ${w.pulse.to_i32()} x${w.beats}"
+            for p in 0..w.players.len() {
+                let c = w.census(p.to_i32())
+                let q = w.players[p]
+                line.push(" | F${q.faction} W${c.workers} A${c.force} geb ${c.have[0]}${c.have[1]}${c.have[2]}${c.have[3]}${c.have[4]}${c.have[5]}${c.have[6]}${c.have[7]} I${q.ichor} M${q.mark} w${q.wave} k${q.kills}")
+            }
+            let _ = dbg(line)
+        }
+    }
+    let _ = dbg("== seed $seed karte $map stufe $level: sieger ${w.winner} (F${if w.winner >= 0 && w.winner < 4 { w.players[w.winner.to_u64()].faction } else { -1 }}) nach ${w.tick / 1800} min, beats ${w.beats}")
+    w
+}
+
+fn decided(seed: u64, level: i32) -> bool {
+    let s = seed.to_u32()
+    watch(100 + s * 31, (s % 3).to_i32(), if s % 2 == 0 { [0, 1] } else { [1, 0] }, level, 45).winner >= 0
+}
+
+@tag("match")
+test "novice computers finish a match" (seed: u64) { assert decided(seed, 0) }
+
+@tag("match")
+test "veteran computers finish a match" (seed: u64) { assert decided(seed, 1) }
+
+@tag("match")
+test "arch-enemy computers finish a match" (seed: u64) { assert decided(seed, 2) }
+
+@tag("match")
+test "four-way brawls finish" {
+    let w = watch(5, 2, [0, 1, 0, 1], 2, 60)
+    assert w.winner >= 0
+}
+
+/// Equal spending in open field; positive when Synode has more Ichor worth of troops left.
+fn clash(a: [(i32, i32)], b: [(i32, i32)], seed: u32) -> i32 {
+    let w = duel(seed, 0)
+    for i in 0..a.len() { for k in 0i32..a[i].1 { let _ = w.spawn(a[i].0, 0, 36.0 + (i % 2).to_f32(), 35.0 + k.to_f32() * 0.8) } }
+    for i in 0..b.len() { for k in 0i32..b[i].1 { let _ = w.spawn(b[i].0, 1, 45.0 + (i % 2).to_f32(), 35.0 + k.to_f32() * 0.8) } }
+    for i in 0..w.ents.len() { let e = w.ents[i]; if e.live && !rules.is_building(e.kind) && !rules.is_worker(e.kind) { w.send(i, O_AMOVE, 40.5, 40.0) } }
+    w.players[1].human = true
+    run(mut w, 1500)
+    let left: i32 = 0
+    for e in w.ents {
+        if e.live && !rules.is_building(e.kind) && !rules.is_worker(e.kind) && e.owner < BODY {
+            let d = rules.def(e.kind)
+            left += if e.owner == 0 { d.ichor + d.mark } else { -d.ichor - d.mark }
+        }
+    }
+    left
+}
+
+test "factions are level in an even fight" {
+    // Same spending on both sides, mixed armies; what survives must stay well below the stake of about 1700.
+    let left = clash([(1, 6), (2, 4), (4, 2), (5, 1)], [(8, 8), (9, 3), (11, 2), (12, 1), (10, 1)], 4)
+    assert left > -1200 && left < 1200
+}

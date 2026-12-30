@@ -1,0 +1,358 @@
+/// Computer players. They use the same commands as the human and differ by level in pace, size and income.
+namespace sim
+
+/// What a computer player wants to own, in order: (building role, count).
+const PLAN: [(i32, i32); 15] = [
+    (3, 1), (2, 1), (3, 2), (6, 1), (4, 1), (7, 1), (0, 2), (2, 2), (5, 1), (3, 3), (4, 2), (7, 3), (6, 2), (5, 2), (7, 5),
+]
+
+struct Census {
+    workers: i32
+    idle: i32
+    army: Vec<u32>
+    /// Supply worth of the army.
+    force: i32
+    have: [i32; 8]
+    sites: i32
+}
+
+fn World.census(w: World, owner: i32) -> Census {
+    let c = Census { workers: 0, idle: 0, army: [], force: 0, have: [0, 0, 0, 0, 0, 0, 0, 0], sites: 0 }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner { continue }
+        let b = rules.building_role(e.kind)
+        if b >= 0 {
+            c.have[b.to_u64()] += 1
+            if !e.done { c.sites += 1 }
+        } else if rules.is_worker(e.kind) {
+            c.workers += 1
+            if e.order == O_IDLE { c.idle += 1 }
+        } else {
+            c.army.push(w.ref_of(i))
+            c.force += rules.def(e.kind).supply
+        }
+    }
+    c
+}
+
+fn World.think(mut w: World, p: u64) {
+    let level = w.players[p].level
+    let pace: i32 = match level { 0 => 45, 1 => 24, _ => 14 }
+    if (w.tick + p.to_i32() * 5) % pace != 0 { return }
+    let owner = p.to_i32()
+    let c = w.census(owner)
+    w.think_work(p, c)
+    let saving = w.think_build(p, c)
+    w.think_train(p, c, saving)
+    w.think_war(p, c)
+}
+
+fn World.think_work(mut w: World, p: u64, c: Census) {
+    let owner = p.to_i32()
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner { continue }
+        if rules.is_worker(e.kind) && e.order == O_IDLE {
+            if w.nearest_depot(owner, e.x, e.y) is .Some(h) {
+                let hq = w.ents[h]
+                if w.nearest_crystal(hq.x, hq.y, 40.0) is .Some(k) { w.gather_at(i, k.0, k.1) }
+            }
+        }
+        // Abandoned sites get a new builder.
+        if !e.done {
+            let r = w.ref_of(i)
+            let manned = false
+            for b in w.ents { if b.live && b.order == O_BUILD && b.target == r { manned = true } }
+            if !manned && w.builder(owner, e.x, e.y) is .Some(b) { w.order_build([b], r) }
+        }
+    }
+    let want: i32 = std.num.min(match w.players[p].level { 0 => 11, 1 => 17, _ => 21 } + (c.have[0] - 1) * 6, 30)
+    if c.workers >= want { return }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if e.live && e.done && e.owner == owner && rules.building_role(e.kind) == rules.B_HQ && w.queues[i].len() == 0 {
+            let _ = w.train(w.ref_of(i), rules.unit(w.players[p].faction, rules.U_WORKER))
+        }
+    }
+}
+
+/// A worker near a point that can leave its job.
+fn World.builder(w: World, owner: i32, x: f32, y: f32) -> Option<u32> {
+    let best: f32 = 9999.0
+    let hit: Option<u32> = .None
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner || !rules.is_worker(e.kind) || e.order == O_BUILD { continue }
+        let d = dist(e.x, e.y, x, y) + (if e.cargo > 0 { 4.0 } else { 0.0 })
+        if d < best { best = d; hit = .Some(w.ref_of(i)) }
+    }
+    hit
+}
+
+/// Follows the building plan. Answers how much Ichor it is saving up for the next building.
+fn World.think_build(mut w: World, p: u64, c: Census) -> i32 {
+    let owner = p.to_i32()
+    let me = w.players[p].faction
+    if c.sites >= 2 { return 0 }
+    let producers = c.have[3] + c.have[4] + c.have[5]
+    let role: i32 = -1
+    if w.players[p].cap < rules.SUPPLY_MAX && w.players[p].used + 3 + producers * 3 >= w.players[p].cap && w.count(owner, rules.building(me, rules.B_SUPPLY), false) == w.count(owner, rules.building(me, rules.B_SUPPLY), true) {
+        role = rules.B_SUPPLY
+    } else {
+        let items: u64 = match w.players[p].level { 0 => 9, 1 => 13, _ => 15 }
+        for k in 0..items {
+            let (r, n) = PLAN[k]
+            if c.have[r.to_u64()] >= n || !w.has(owner, rules.building_needs(r)) { continue }
+            // Expand only once the home is running.
+            if r == rules.B_HQ && c.workers < 10 { continue }
+            role = r
+            break
+        }
+    }
+    // Turn idle wealth into more barracks.
+    if role < 0 && level_rich(w.players[p]) && c.have[3] < 6 && w.players[p].used + 8 < w.players[p].cap { role = rules.B_BARRACKS }
+    if c.have[0] == 0 { role = rules.B_HQ }
+    if role < 0 { return 0 }
+    let kind = rules.building(me, role)
+    let d = rules.def(kind)
+    if w.players[p].ichor < d.ichor || w.players[p].mark < d.mark { return d.ichor }
+    if w.site_for(p, role) is .Some(s) {
+        let .Some(b) = w.builder(owner, s.0.to_f32(), s.1.to_f32()) else { return 0 }
+        let _ = w.build(owner, [b], role, s.0, s.1)
+    }
+    0
+}
+
+fn level_rich(q: Player) -> bool { q.level > 0 && q.ichor > 1200 }
+
+/// Chooses where to put a building.
+fn World.site_for(mut w: World, p: u64, role: i32) -> Option<(i32, i32)> {
+    let me = w.players[p].faction
+    let kind = rules.building(me, role)
+    let s = rules.def(kind).size
+    let hx = w.players[p].home_x
+    let hy = w.players[p].home_y
+    if role == rules.B_WELL {
+        let best: f32 = 34.0
+        let hit: Option<(i32, i32)> = .None
+        for k in w.wells {
+            let d = dist(hx, hy, k.0.to_f32(), k.1.to_f32())
+            if d < best && w.can_place(kind, k.0, k.1) { best = d; hit = .Some(k) }
+        }
+        return hit
+    }
+    if role == rules.B_HQ {
+        // Next to the richest unclaimed field that is not too far away.
+        let best: f32 = 9999.0
+        let hit: Option<(i32, i32)> = .None
+        for k in 0i32..4 {
+            let (x, y) = turn(32, 8, 3, k)
+            let d = dist(hx, hy, x.to_f32(), y.to_f32())
+            if d < best && w.can_place(kind, x, y) && w.nearest_crystal(x.to_f32(), y.to_f32(), 7.0).is_some() { best = d; hit = .Some((x, y)) }
+        }
+        return hit
+    }
+    // Turrets face the middle of the map, everything else rings the main building.
+    let cx = hx.to_i32() - s / 2
+    let cy = hy.to_i32() - s / 2
+    if role == rules.B_TURRET {
+        let d = dist(hx, hy, 40.0, 40.0)
+        cx += ((40.0 - hx) / d * 6.5).to_i32() + w.roll(5) - 2
+        cy += ((40.0 - hy) / d * 6.5).to_i32() + w.roll(5) - 2
+    }
+    for r in (if role == rules.B_TURRET { 0i32 } else { 4i32 })..13 {
+        let from = w.roll(8 * r + 1)
+        for k in 0i32..8 * r + 1 {
+            let (dx, dy) = ring_at(r, (k + from) % (8 * r + 1))
+            let x = cx + dx
+            let y = cy + dy
+            if w.roomy(kind, x, y, s) { return .Some((x, y)) }
+        }
+    }
+    .None
+}
+
+/// The k-th tile of the square ring with radius r.
+fn ring_at(r: i32, k: i32) -> (i32, i32) {
+    if r == 0 { return (0, 0) }
+    let side = k / (2 * r)
+    let o = k % (2 * r)
+    match side { 0 => (-r + o, -r), 1 => (r, -r + o), 2 => (r - o, r), _ => (-r, r - o) }
+}
+
+/// Room for a building and a walkway around it, away from the mining lanes.
+fn World.roomy(w: World, kind: i32, x: i32, y: i32, s: i32) -> bool {
+    if !w.can_place(kind, x, y) { return false }
+    for ty in y - 1..y + s + 1 { for tx in x - 1..x + s + 1 { if !w.free(tx, ty) { return false } } }
+    for ty in std.num.max(y - 3, 0)..std.num.min(y + s + 3, N) {
+        for tx in std.num.max(x - 3, 0)..std.num.min(x + s + 3, N) { if w.tiles[at(tx, ty)] == T_CRYSTAL { return false } }
+    }
+    true
+}
+
+fn World.think_train(mut w: World, p: u64, c: Census, saving: i32) {
+    let owner = p.to_i32()
+    let me = w.players[p].faction
+    let level = w.players[p].level
+    // A thin army comes before new walls.
+    let floor = match level { 0 => 4, 1 => 8, _ => 12 }
+    let reserve = if c.force < floor { 0 } else { saving }
+    let depth: u64 = if level > 0 && w.players[p].ichor > 700 { 3 } else { 1 }
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || !e.done || e.owner != owner || w.queues[i].len() >= depth { continue }
+        let role: i32 = match rules.building_role(e.kind) {
+            3 => { let k = w.roll(10); if k < 5 { rules.U_LINE } else if k < 8 { rules.U_LANCE } else { rules.U_FAST } }
+            4 => if w.roll(10) < 6 { rules.U_HEAVY } else { rules.U_SIEGE }
+            5 => rules.U_AIR
+            6 => {
+                if level > 0 && w.players[p].ichor > 300 + reserve {
+                    let _ = w.research(w.ref_of(i), if w.players[p].weapon <= w.players[p].armor { R_WEAPON } else { R_ARMOR })
+                }
+                continue
+            }
+            _ => continue
+        }
+        let d = rules.def(rules.unit(me, role))
+        if w.players[p].ichor - d.ichor < reserve { continue }
+        let answer = w.train(w.ref_of(i), rules.unit(me, role))
+        // Without marrow, fall back on basic troops.
+        if answer == NO_MARK && rules.building_role(e.kind) == rules.B_BARRACKS { let _ = w.train(w.ref_of(i), rules.unit(me, rules.U_LINE)) }
+    }
+}
+
+/// Where the army of `p` gathers: in front of the base.
+fn World.muster(w: World, p: u64) -> (f32, f32) {
+    let hx = w.players[p].home_x
+    let hy = w.players[p].home_y
+    let d = std.f32.max(dist(hx, hy, 40.0, 40.0), 1.0)
+    (hx + (40.0 - hx) / d * 8.0, hy + (40.0 - hy) / d * 8.0)
+}
+
+fn World.think_war(mut w: World, p: u64, c: Census) {
+    let owner = p.to_i32()
+    let level = w.players[p].level
+    let (mx, my) = w.muster(p)
+    w.think_power(p, c)
+    // Defend first.
+    let alarm = w.tick - w.players[p].alarm < 150
+    let ax = w.players[p].alarm_x
+    let ay = w.players[p].alarm_y
+    let near_home = false
+    for e in w.ents { if e.live && e.owner == owner && rules.is_building(e.kind) && dist(e.x, e.y, ax, ay) < 9.0 { near_home = true } }
+    if alarm && near_home {
+        for r in c.army {
+            let .Some(i) = w.find(r) else { continue }
+            if w.ents[i].raid { continue }
+            if w.ents[i].aim == 0 && dist(w.ents[i].x, w.ents[i].y, ax, ay) > 4.0 { w.send(i, O_AMOVE, ax, ay) }
+        }
+    }
+    let first: i32 = match level { 0 => 450, 1 => 300, _ => 210 } * rules.TPS
+    let wave = w.players[p].wave
+    let need: i32 = std.num.min(match level { 0 => 6 + wave * 3, 1 => 10 + wave * 5, _ => 16 + wave * 7 }, 50)
+    // The longer the quiet, the smaller the force it dares to send.
+    let quiet = (w.tick - std.num.max(w.players[p].rested, first)) / (rules.TPS * 6)
+    let need: i32 = std.num.max(need - std.num.max(quiet - 15, 0), 6)
+    let raiders: i32 = 0
+    for r in c.army { if w.find(r) is .Some(i) { if w.ents[i].raid { raiders += rules.def(w.ents[i].kind).supply } } }
+    if !w.players[p].attacking {
+        // A home guard stays behind.
+        if w.tick > first && c.force >= need + 4 + level * 2 {
+            w.players[p].attacking = true
+            w.players[p].launched = need
+            w.players[p].wave += 1
+            w.players[p].foe = w.pick_foe(p)
+            let sent: i32 = 0
+            for r in c.army {
+                let .Some(i) = w.find(r) else { continue }
+                if sent >= need { break }
+                w.ents[i].raid = true
+                w.ents[i].order = O_IDLE
+                sent += rules.def(w.ents[i].kind).supply
+            }
+            return
+        }
+    } else if raiders * 10 < w.players[p].launched * 3 {
+        // Fall back when the wave is broken.
+        w.players[p].attacking = false
+        w.players[p].rested = w.tick
+        for r in c.army {
+            let .Some(i) = w.find(r) else { continue }
+            if w.ents[i].raid { w.send(i, O_MOVE, mx, my); w.ents[i].raid = false }
+        }
+        return
+    }
+    let foe = w.players[p].foe
+    if w.players[p].attacking && (foe < 0 || !w.players[foe.to_u64()].alive) { w.players[p].foe = w.pick_foe(p); return }
+    for r in c.army {
+        let .Some(i) = w.find(r) else { continue }
+        let e = w.ents[i]
+        if e.order != O_IDLE || e.aim != 0 { continue }
+        if e.raid && w.players[p].attacking {
+            if w.nearest_building(foe, e.x, e.y) is .Some(t) {
+                let g = w.ents[t]
+                w.send(i, O_AMOVE, g.x, g.y)
+            }
+        } else if dist(e.x, e.y, mx, my) > 6.0 {
+            w.send(i, O_AMOVE, mx, my)
+        }
+    }
+}
+
+/// The closest living rival; higher levels sometimes pick on the human.
+fn World.pick_foe(mut w: World, p: u64) -> i32 {
+    let best: f32 = 9999.0
+    let hit: i32 = -1
+    for q in 0..w.players.len() {
+        if q == p || !w.players[q].alive { continue }
+        let d = dist(w.players[p].home_x, w.players[p].home_y, w.players[q].home_x, w.players[q].home_y) + w.frac() * 30.0
+        if d < best { best = d; hit = q.to_i32() }
+    }
+    hit
+}
+
+pub fn World.nearest_building(w: World, owner: i32, x: f32, y: f32) -> Option<u64> {
+    let best: f32 = 9999.0
+    let hit: Option<u64> = .None
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.live || e.owner != owner || !rules.is_building(e.kind) { continue }
+        let d = dist(e.x, e.y, x, y)
+        if d < best { best = d; hit = .Some(i) }
+    }
+    hit
+}
+
+/// Uses the faction power where it counts.
+fn World.think_power(mut w: World, p: u64, c: Census) {
+    let owner = p.to_i32()
+    if w.players[p].level == 0 || w.power_state(owner) != OK { return }
+    for r in c.army {
+        let .Some(i) = w.find(r) else { continue }
+        let e = w.ents[i]
+        let .Some(t) = w.find(e.aim) else { continue }
+        let foe = w.ents[t]
+        let friends: i32 = 0
+        let foes: i32 = 0
+        for o in w.ents {
+            if !o.live { continue }
+            if o.owner == owner && !rules.is_building(o.kind) && dist(o.x, o.y, e.x, e.y) < LITANY_RADIUS { friends += 1 }
+            if o.owner != owner && dist(o.x, o.y, foe.x, foe.y) < DEBRIS_RADIUS { foes += if rules.is_building(o.kind) { 3 } else { 1 } }
+        }
+        if w.players[p].faction == rules.SYNODE {
+            if friends >= 5 && e.hp * 3 < rules.def(e.kind).hp * 2 { let _ = w.power(owner, e.x, e.y); return }
+        } else if foes >= 4 && dist(e.x, e.y, foe.x, foe.y) > DEBRIS_RADIUS {
+            let _ = w.power(owner, foe.x, foe.y)
+            return
+        }
+    }
+}
+
+/// Key figures of one player, for balancing: workers, army supply, eight building counts, money, waves, kills, pulse.
+pub fn World.sheet(w: World, p: u64) -> [i32; 16] {
+    let c = w.census(p.to_i32())
+    let q = w.players[p]
+    let h = c.have
+    [c.workers, c.force, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], q.ichor, q.mark, q.wave, q.kills, w.pulse.to_i32() + w.beats * 1000, q.weapon * 10 + q.armor]
+}

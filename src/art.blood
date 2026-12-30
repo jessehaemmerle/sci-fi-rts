@@ -1,0 +1,324 @@
+/// Pre-renders sprites the way 90s studios did: small 3D models, seen by a fixed isometric camera,
+/// lit once, quantised to palette ramps. Models are signed distance fields, rendered at start-up.
+namespace art
+
+@derive(Copy, Eq)
+pub enum Shape { Box, Cone, Ell, Cyl, Wheel, Halo, Ring, Wedge, Spire }
+
+/// One primitive. `x forward, y left, z up`, in tiles. `sym` mirrors it across y.
+@derive(Copy)
+pub struct Prim {
+    shape: Shape
+    mat: i32
+    sym: bool
+    cx: f32
+    cy: f32
+    cz: f32
+    ax: f32
+    ay: f32
+    az: f32
+    r: f32
+    r2: f32
+}
+
+pub struct Model {
+    pub prims: Vec<Prim>
+    /// Hollows cut out of the union of `prims`.
+    pub carves: Vec<Prim>
+    /// Smooth-union radius; 0 keeps hard joints.
+    pub blend: f32
+    /// Half width, height above and below the ground point, in pixels.
+    pub half: i32
+    pub up: i32
+    pub down: i32
+    pub shadow: bool
+}
+
+pub fn Model.new(half: i32, up: i32, down: i32) -> Model {
+    Model { prims: [], carves: [], blend: 0.0, half, up, down, shadow: true }
+}
+
+fn Model.add(mut m: Model, shape: Shape, mat: i32, c: (f32, f32, f32), a: (f32, f32, f32), r: f32, r2: f32) {
+    m.prims.push(Prim { shape, mat, sym: false, cx: c.0, cy: c.1, cz: c.2, ax: a.0, ay: a.1, az: a.2, r, r2 })
+}
+
+/// Mirrors the last primitive across the model's long axis.
+pub fn Model.mirror(mut m: Model) {
+    let n = m.prims.len()
+    if n > 0 { m.prims[n - 1].sym = true }
+}
+
+pub fn Model.box(mut m: Model, mat: i32, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, round: f32) {
+    m.add(.Box, mat, (x, y, z), (hx, hy, hz), round, 0.0)
+}
+
+/// Round cone from one point to another.
+pub fn Model.cone(mut m: Model, mat: i32, x: f32, y: f32, z: f32, bx: f32, by: f32, bz: f32, r: f32, r2: f32) {
+    m.add(.Cone, mat, (x, y, z), (bx - x, by - y, bz - z), r, r2)
+}
+
+pub fn Model.ell(mut m: Model, mat: i32, x: f32, y: f32, z: f32, rx: f32, ry: f32, rz: f32) {
+    m.add(.Ell, mat, (x, y, z), (rx, ry, rz), 0.0, 0.0)
+}
+
+/// Cuts a mirrored ellipsoid; the cut surface shows `mat`.
+pub fn Model.carve(mut m: Model, mat: i32, x: f32, y: f32, z: f32, rx: f32, ry: f32, rz: f32) {
+    m.carves.push(Prim { shape: .Ell, mat, sym: true, cx: x, cy: y, cz: z, ax: rx, ay: ry, az: rz, r: 0.0, r2: 0.0 })
+}
+
+pub fn Model.cyl(mut m: Model, mat: i32, x: f32, y: f32, z: f32, r: f32, hz: f32) {
+    m.add(.Cyl, mat, (x, y, z), (0.0, 0.0, hz), r, 0.0)
+}
+
+pub fn Model.wheel(mut m: Model, mat: i32, x: f32, y: f32, z: f32, r: f32, hy: f32) {
+    m.add(.Wheel, mat, (x, y, z), (0.0, 0.0, hy), r, 0.0)
+}
+
+/// Upright ring facing forward, like a saint's halo.
+pub fn Model.halo(mut m: Model, mat: i32, x: f32, y: f32, z: f32, r: f32, tube: f32) {
+    m.add(.Halo, mat, (x, y, z), (0.0, 0.0, 0.0), r, tube)
+}
+
+/// Flat ring.
+pub fn Model.ring(mut m: Model, mat: i32, x: f32, y: f32, z: f32, r: f32, tube: f32) {
+    m.add(.Ring, mat, (x, y, z), (0.0, 0.0, 0.0), r, tube)
+}
+
+/// Gabled roof with its ridge along x, standing on z.
+pub fn Model.wedge(mut m: Model, mat: i32, x: f32, y: f32, z: f32, hx: f32, hy: f32, h: f32) {
+    m.add(.Wedge, mat, (x, y, z), (hx, hy, h), 0.0, 0.0)
+}
+
+/// Four-sided spire standing on z.
+pub fn Model.spire(mut m: Model, mat: i32, x: f32, y: f32, z: f32, hw: f32, h: f32) {
+    m.add(.Spire, mat, (x, y, z), (hw, 0.0, h), 0.0, 0.0)
+}
+
+@inline
+fn len2(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+@inline
+fn len3(x: f32, y: f32, z: f32) -> f32 { std.f32.sqrt(x * x + y * y + z * z) }
+
+@inline
+fn pos(x: f32) -> f32 { std.f32.max(x, 0.0) }
+
+fn disc_dist(radial: f32, axial: f32) -> f32 {
+    std.f32.min(std.f32.max(radial, axial), 0.0) + len2(pos(radial), pos(axial))
+}
+
+fn Prim.dist(p: Prim, x0: f32, y0: f32, z0: f32) -> f32 {
+    let x = x0 - p.cx
+    let y = (if p.sym { std.f32.abs(y0) } else { y0 }) - p.cy
+    let z = z0 - p.cz
+    match p.shape {
+        .Box => {
+            let qx = std.f32.abs(x) - p.ax + p.r
+            let qy = std.f32.abs(y) - p.ay + p.r
+            let qz = std.f32.abs(z) - p.az + p.r
+            len3(pos(qx), pos(qy), pos(qz)) + std.f32.min(std.f32.max(qx, std.f32.max(qy, qz)), 0.0) - p.r
+        }
+        .Cone => {
+            let bb = p.ax * p.ax + p.ay * p.ay + p.az * p.az
+            let t = std.f32.clamp((x * p.ax + y * p.ay + z * p.az) / std.f32.max(bb, 0.0001), 0.0, 1.0)
+            len3(x - p.ax * t, y - p.ay * t, z - p.az * t) - std.f32.lerp(p.r, p.r2, t)
+        }
+        .Ell => {
+            let k0 = len3(x / p.ax, y / p.ay, z / p.az)
+            let k1 = len3(x / (p.ax * p.ax), y / (p.ay * p.ay), z / (p.az * p.az))
+            if k1 < 0.0001 { -0.1 } else { k0 * (k0 - 1.0) / k1 }
+        }
+        .Cyl => disc_dist(len2(x, y) - p.r, std.f32.abs(z) - p.az)
+        .Wheel => disc_dist(len2(x, z) - p.r, std.f32.abs(y) - p.az)
+        .Halo => len2(len2(y, z) - p.r, x) - p.r2
+        .Ring => len2(len2(x, y) - p.r, z) - p.r2
+        .Wedge => {
+            let slope = (std.f32.abs(y) * p.az + z * p.ay - p.ay * p.az) / len2(p.ay, p.az)
+            std.f32.max(std.f32.max(std.f32.abs(x) - p.ax, slope), -z)
+        }
+        .Spire => {
+            let a = std.f32.max(std.f32.abs(x), std.f32.abs(y))
+            std.f32.max((a * p.az + z * p.ax - p.ax * p.az) / len2(p.az, p.ax), -z)
+        }
+    }
+}
+
+fn Model.dist(m: Model, x: f32, y: f32, z: f32) -> f32 {
+    let best: f32 = 9.0
+    for i in 0..m.prims.len() {
+        let d = m.prims[i].dist(x, y, z)
+        if m.blend > 0.0 {
+            let h = std.f32.clamp(0.5 + 0.5 * (best - d) / m.blend, 0.0, 1.0)
+            best = std.f32.lerp(best, d, h) - m.blend * h * (1.0 - h)
+        } else if d < best {
+            best = d
+        }
+    }
+    for i in 0..m.carves.len() { best = std.f32.max(best, -m.carves[i].dist(x, y, z)) }
+    best
+}
+
+fn Model.mat_at(m: Model, x: f32, y: f32, z: f32) -> i32 {
+    let best: f32 = 9.0
+    let mat: i32 = 2
+    for i in 0..m.prims.len() {
+        let d = m.prims[i].dist(x, y, z)
+        if d < best { best = d; mat = m.prims[i].mat }
+    }
+    for i in 0..m.carves.len() {
+        if mat != VEIN && m.carves[i].dist(x, y, z) < 0.05 { mat = m.carves[i].mat }
+    }
+    mat
+}
+
+/// Materials that glow keep their brightness in shade.
+fn emissive(mat: i32) -> bool {
+    mat == gfx.R_FIRE || mat == gfx.R_VEIN || mat == gfx.R_LIQUID || mat == gfx.R_MARK || mat == gfx.R_WHITE
+}
+
+// Direction to the light: from the upper left of the screen.
+const LX: f32 = -0.252
+const LY: f32 = 0.453
+const LZ: f32 = 0.855
+
+/// Sprites share one byte atlas.
+pub struct Atlas {
+    pub px: Vec<u8>
+    pub sprites: Vec<gfx.Sprite>
+}
+
+pub fn Atlas.new() -> Atlas { Atlas { px: [], sprites: [] } }
+
+/// Renders `m` turned by `angle` and appends it cropped. Returns its sprite number.
+pub fn Atlas.render(mut a: Atlas, m: Model, angle: f32) -> i32 {
+    let w = m.half * 2 + 1
+    let h = m.up + m.down + 1
+    let n = (w * h).to_u64()
+    let buf = Vec.filled<u8>(n, 0u8)
+    let depth = Vec.filled<f32>(n, -9.0f32)
+    let ca = std.f32.cos(angle)
+    let sa = std.f32.sin(angle)
+    let ztop = m.up.to_f32() / 19.6 + 0.05
+    for j in 0i32..h {
+        for i in 0i32..w {
+            // The ground point under this pixel; the camera looks along (-.612, -.612, -.5).
+            let u = (i - m.half).to_f32() / 16.0
+            let v = (j - m.up).to_f32() / 8.0
+            let gx = (u + v) * 0.5
+            let gy = (v - u) * 0.5
+            let t = ztop * 2.0
+            let hit = false
+            let at = (j * w + i).to_u64()
+            while t > 0.0 {
+                let wx = gx + 0.6124 * t
+                let wy = gy + 0.6124 * t
+                let d = m.dist(wx * ca + wy * sa, wy * ca - wx * sa, t * 0.5)
+                if d < 0.012 { hit = true; break }
+                t -= std.f32.max(d * 0.92, 0.012)
+            }
+            if !hit {
+                if m.shadow && m.ground_shadow(gx, gy, ca, sa) { buf[at] = gfx.SHADOW }
+                continue
+            }
+            let wx = gx + 0.6124 * t
+            let wy = gy + 0.6124 * t
+            buf[at] = m.shade(wx * ca + wy * sa, wy * ca - wx * sa, t * 0.5, ca, sa, i, j)
+            depth[at] = t
+        }
+    }
+    outline(mut buf, depth, w, h)
+    a.store(buf, w, h, m.half, m.up)
+}
+
+fn Model.ground_shadow(m: Model, gx: f32, gy: f32, ca: f32, sa: f32) -> bool {
+    let t: f32 = 0.02
+    for _ in 0..26 {
+        let wx = gx + LX * t
+        let wy = gy + LY * t
+        let d = m.dist(wx * ca + wy * sa, wy * ca - wx * sa, LZ * t)
+        if d < 0.01 { return true }
+        t += std.f32.max(d, 0.03)
+        if t > 4.0 { return false }
+    }
+    false
+}
+
+fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, i: i32, j: i32) -> u8 {
+    let mat = m.mat_at(x, y, z)
+    let e: f32 = 0.012
+    let nx = m.dist(x + e, y, z) - m.dist(x - e, y, z)
+    let ny = m.dist(x, y + e, z) - m.dist(x, y - e, z)
+    let nz = m.dist(x, y, z + e) - m.dist(x, y, z - e)
+    let nl = std.f32.max(len3(nx, ny, nz), 0.00001)
+    let mx = nx / nl
+    let my = ny / nl
+    let mz = nz / nl
+    // Back to world space for lighting.
+    let wx = mx * ca - my * sa
+    let wy = mx * sa + my * ca
+    let lx = LX * ca + LY * sa
+    let ly = LY * ca - LX * sa
+    let diff = wx * LX + wy * LY + mz * LZ
+    let sun: f32 = if diff > 0.0 && m.sunlit(x + mx * 0.03, y + my * 0.03, z + mz * 0.03, lx, ly) { diff } else { 0.0 }
+    let ao = std.f32.clamp(m.dist(x + mx * 0.14, y + my * 0.14, z + mz * 0.14) / 0.14, 0.0, 1.0)
+    let lum = (0.24 + 0.10 * mz + 0.08 * wy) * (0.45 + 0.55 * ao) + sun * 0.56
+    // Highlight toward the half vector between light and camera.
+    let spec = std.f32.max(wx * 0.198 + wy * 0.586 + mz * 0.786, 0.0)
+    lum += if spec > 0.965 { 0.16 } else { 0.0 }
+    if emissive(mat) { lum = 0.62 + 0.38 * std.f32.max(mz, 0.5 * wy) }
+    let s = std.f32.clamp(lum, 0.0, 0.99) * 7.4 + 0.55
+    gfx.col(mat, (s + (gfx.bayer(i, j).to_f32() - 7.5) / 22.0).to_i32())
+}
+
+fn Model.sunlit(m: Model, x: f32, y: f32, z: f32, lx: f32, ly: f32) -> bool {
+    let t: f32 = 0.04
+    for _ in 0..18 {
+        let d = m.dist(x + lx * t, y + ly * t, z + LZ * t)
+        if d < 0.006 { return false }
+        t += std.f32.max(d, 0.03)
+        if t > 3.0 { return true }
+    }
+    true
+}
+
+/// Dark contour around the silhouette and softer lines where depth jumps.
+fn outline(mut buf: Vec<u8>, depth: Vec<f32>, w: i32, h: i32) {
+    let src = buf.clone()
+    for j in 1i32..h - 1 {
+        for i in 1i32..w - 1 {
+            let at = (j * w + i).to_u64()
+            let wu = w.to_u64()
+            let near = std.f32.max(std.f32.max(depth[at - 1], depth[at + 1]), std.f32.max(depth[at - wu], depth[at + wu]))
+            if src[at] > gfx.SHADOW {
+                if near > depth[at] + 0.42 { buf[at] = gfx.darker(src[at], 2) }
+            } else if near > -1.0 {
+                buf[at] = gfx.col(gfx.R_IRON, 0)
+            }
+        }
+    }
+}
+
+fn Atlas.store(mut a: Atlas, buf: Vec<u8>, w: i32, h: i32, ox: i32, oy: i32) -> i32 {
+    let x0 = w
+    let y0 = h
+    let x1: i32 = 0
+    let y1: i32 = 0
+    for j in 0i32..h {
+        for i in 0i32..w {
+            if buf[(j * w + i).to_u64()] != 0 {
+                x0 = std.num.min(x0, i)
+                x1 = std.num.max(x1, i + 1)
+                y0 = std.num.min(y0, j)
+                y1 = std.num.max(y1, j + 1)
+            }
+        }
+    }
+    let off = a.px.len().to_i32()
+    if x1 > x0 {
+        for j in y0..y1 {
+            for i in x0..x1 { a.px.push(buf[(j * w + i).to_u64()]) }
+        }
+    }
+    a.sprites.push(gfx.Sprite { w: std.num.max(x1 - x0, 0), h: std.num.max(y1 - y0, 0), ox: ox - x0, oy: oy - y0, off })
+    a.sprites.len().to_i32() - 1
+}

@@ -1,0 +1,28 @@
+/// Measuring tool, not part of the game: plays computer matches for `tools/balance.mjs`.
+namespace balance
+
+/// Writes one row of 16 numbers per player and minute; answers winner * 100000 + ticks, or -1.
+@export("ic_duel")
+pub fn ic_duel(seed: u32, map: i32, a: i32, b: i32, level: i32, minutes: i32, mut out: [i32]) -> i32 {
+    let w = sim.World.new(seed, map, [a, b], level, true)
+    let row: u64 = 0
+    for t in 0..minutes * 1800 {
+        w.step()
+        w.events.clear()
+        if w.winner >= 0 { return w.winner * 100000 + w.tick }
+        if t % 1800 != 1799 { continue }
+        for p in 0..2u64 {
+            if (row + 1) * 16 > out.len() { continue }
+            let v = w.sheet(p)
+            for k in 0..16u64 { out[row * 16 + k] = v[k] }
+            row += 1
+        }
+    }
+    -1
+}
+
+@export("ic_duel_root")
+pub fn root(flag: u32) -> i32 {
+    let o: [i32; 1] = [0i32]
+    if flag == 0x4943_4852 { ic_duel(1, 0, 0, 1, 1, 1, mut o) } else { 0 }
+}
