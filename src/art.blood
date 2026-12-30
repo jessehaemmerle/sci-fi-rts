@@ -223,9 +223,10 @@ const LX: f32 = -0.252
 const LY: f32 = 0.453
 const LZ: f32 = 0.855
 
-/// Sprites share one byte atlas.
+/// Sprites share one atlas of true-colour words (0xAABBGGRR). Alpha is coverage; an odd alpha marks a
+/// team pixel, whose red channel holds a brightness that is given the player's colour when drawn.
 pub struct Atlas {
-    pub px: Vec<u8>
+    pub px: Vec<u32>
     pub sprites: Vec<gfx.Sprite>
 }
 
@@ -233,18 +234,19 @@ pub fn Atlas.new() -> Atlas { Atlas { px: [], sprites: [] } }
 
 /// Sprite pixels per model pixel: models are described at 16 pixels a tile and drawn twice as fine.
 const Q: i32 = 2
+/// Width of a sprite pixel in tiles, for soft edges.
+const PIXEL: f32 = 0.03
 
 /// Renders `m` turned by `angle` and appends it cropped. Returns its sprite number.
 pub fn Atlas.render(mut a: Atlas, m: Model, angle: f32) -> i32 {
     let w = m.half * 2 * Q + 1
     let h = (m.up + m.down) * Q + 1
     let n = (w * h).to_u64()
-    let buf = Vec.filled<u8>(n, 0u8)
-    let depth = Vec.filled<f32>(n, -9.0f32)
+    let buf = Vec.filled<u32>(n, 0u32)
     let ca = std.f32.cos(angle)
     let sa = std.f32.sin(angle)
     let ztop = m.up.to_f32() / 19.6 + 0.05
-    // Cast shadows are worked out once per 2x2 block: 0 unknown, 1 lit, 2 shaded.
+    // Cast shadows are worked out once per 2x2 block: 0 unknown, else darkness + 1.
     let sw = w / 2 + 1
     let shade = Vec.filled<u8>((sw * (h / 2 + 1)).to_u64(), 0u8)
     let clear = Vec.filled<bool>((sw * (h / 2 + 1)).to_u64(), false)
@@ -259,54 +261,81 @@ pub fn Atlas.render(mut a: Atlas, m: Model, angle: f32) -> i32 {
             let hit = false
             let at = (j * w + i).to_u64()
             let k = (j / 2 * sw + i / 2).to_u64()
+            let near: f32 = 9.0
+            let near_t: f32 = 0.0
             // A ray through the corner of a block that passed well clear of everything speaks for the block.
             let lead = i % 2 == 0 && j % 2 == 0
             if lead || !clear[k] {
-                let near: f32 = 9.0
                 while t > 0.0 {
                     let wx = gx + 0.6124 * t
                     let wy = gy + 0.6124 * t
                     let d = m.dist(wx * ca + wy * sa, wy * ca - wx * sa, t * 0.5)
-                    if d < 0.007 { hit = true; break }
-                    if d < near { near = d }
-                    t -= std.f32.max(d * 0.92, 0.007)
+                    if d < 0.006 { hit = true; break }
+                    if d < near { near = d; near_t = t }
+                    t -= std.f32.max(d * 0.92, 0.006)
                 }
                 if lead && !hit && near > 0.07 { clear[k] = true }
             }
-            if !hit {
-                if !m.shadow { continue }
+            // A near miss covers part of the pixel: the edge of the sprite is soft.
+            let cover: f32 = if hit { 1.0 } else if near < PIXEL { 1.0 - near / PIXEL } else { 0.0 }
+            let under: u32 = 0
+            if !hit && m.shadow {
                 if shade[k] == 0 {
                     let bu = (i / 2 * 2 + 1 - m.half * Q).to_f32() / (16 * Q).to_f32()
                     let bv = (j / 2 * 2 + 1 - m.up * Q).to_f32() / (8 * Q).to_f32()
-                    shade[k] = if m.ground_shadow((bu + bv) * 0.5, (bv - bu) * 0.5, ca, sa) { 2 } else { 1 }
+                    let dark = 1.0 - m.soft((bu + bv) * 0.5 * ca + (bv - bu) * 0.5 * sa, (bv - bu) * 0.5 * ca - (bu + bv) * 0.5 * sa, 0.0, ca, sa, 7.0)
+                    // Shadows thin out toward the rim of the canvas, so none ends in a straight cut.
+                    let rim = std.num.min(std.num.min(i, w - 1 - i), std.num.min(j, h - 1 - j))
+                    shade[k] = (dark * 92.0 * std.f32.min(rim.to_f32() / 14.0, 1.0)).to_u8() + 1
                 }
-                if shade[k] == 2 { buf[at] = gfx.SHADOW }
+                under = (shade[k].to_u32() - 1) & 0xfe
+            }
+            if cover <= 0.02 {
+                if under > 0 { buf[at] = under << 24 }
                 continue
             }
-            let wx = gx + 0.6124 * t
-            let wy = gy + 0.6124 * t
-            buf[at] = m.shade(wx * ca + wy * sa, wy * ca - wx * sa, t * 0.5, ca, sa, i, j)
-            depth[at] = t
+            let tt = if hit { t } else { near_t }
+            let wx = gx + 0.6124 * tt
+            let wy = gy + 0.6124 * tt
+            let c = m.shade(wx * ca + wy * sa, wy * ca - wx * sa, tt * 0.5, ca, sa)
+            let alpha = std.num.max((cover * 254.0).to_u32() & 0xfe, under)
+            buf[at] = (c & 0x01ffffff) | (alpha << 24)
         }
     }
-    outline(mut buf, depth, w, h)
     a.store(buf, w, h, m.half * Q, m.up * Q)
 }
 
-fn Model.ground_shadow(m: Model, gx: f32, gy: f32, ca: f32, sa: f32) -> bool {
-    let t: f32 = 0.02
-    for _ in 0..26 {
-        let wx = gx + LX * t
-        let wy = gy + LY * t
-        let d = m.dist(wx * ca + wy * sa, wy * ca - wx * sa, LZ * t)
-        if d < 0.01 { return true }
-        t += std.f32.max(d, 0.03)
-        if t > 4.0 { return false }
+/// How much sunlight reaches a point, 0..1, with soft edges; `k` sets how sharp the shadow is.
+fn Model.soft(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, k: f32) -> f32 {
+    let lx = LX * ca + LY * sa
+    let ly = LY * ca - LX * sa
+    let res: f32 = 1.0
+    let t: f32 = 0.035
+    for _ in 0..22 {
+        let d = m.dist(x + lx * t, y + ly * t, z + LZ * t)
+        if d < 0.004 { return 0.0 }
+        // Only a near miss dims the light; far geometry must not cast a haze.
+        if d < 0.22 { res = std.f32.min(res, k * d / t) }
+        t += std.f32.clamp(d, 0.025, 0.25)
+        if t > 3.2 { break }
     }
-    false
+    std.f32.clamp(res, 0.0, 1.0)
 }
 
-fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, i: i32, j: i32) -> u8 {
+/// The colour of a material in plain light, channels 0..1.
+fn albedo(mat: i32) -> (f32, f32, f32) {
+    match mat {
+        2 => (0.74, 0.78, 0.82), 3 => (0.27, 0.28, 0.31), 4 => (0.87, 0.79, 0.63), 5 => (0.88, 0.67, 0.22), 6 => (0.50, 0.35, 0.21)
+        7 => (0.76, 0.17, 0.14), 8 => (0.71, 0.37, 0.25), 9 => (0.45, 0.58, 0.22), 10 => (0.66, 0.64, 0.33), 11 => (0.55, 0.42, 0.28)
+        12 => (0.22, 0.62, 0.68), 13 => (0.23, 0.46, 0.74), 14 => (0.30, 0.46, 0.17), 15 => (0.47, 0.31, 0.67), 16 => (1.0, 0.68, 0.28)
+        17 => (0.93, 0.93, 0.91), 18 => (0.83, 0.63, 0.49), 19 => (0.33, 0.24, 0.17), 20 => (0.66, 0.62, 0.55), 21 => (0.85, 0.75, 0.52)
+        22 => (1.0, 0.74, 0.22), 28 => (0.62, 0.52, 0.38), 31 => (0.15, 0.31, 0.14)
+        _ => (0.5, 0.5, 0.5)
+    }
+}
+
+/// The colour of the surface at a point as a pixel word; bit 24 marks a team pixel.
+fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32) -> u32 {
     let mat = m.mat_at(x, y, z)
     let e: f32 = 0.007
     let nx = m.dist(x + e, y, z) - m.dist(x - e, y, z)
@@ -319,21 +348,34 @@ fn Model.shade(m: Model, x: f32, y: f32, z: f32, ca: f32, sa: f32, i: i32, j: i3
     // Back to world space for lighting.
     let wx = mx * ca - my * sa
     let wy = mx * sa + my * ca
-    let lx = LX * ca + LY * sa
-    let ly = LY * ca - LX * sa
-    let diff = wx * LX + wy * LY + mz * LZ
-    let sun: f32 = if diff > 0.0 && m.sunlit(x + mx * 0.03, y + my * 0.03, z + mz * 0.03, lx, ly) { diff } else { 0.0 }
-    let ao = std.f32.clamp(m.dist(x + mx * 0.14, y + my * 0.14, z + mz * 0.14) / 0.14, 0.0, 1.0)
-    let lum = (0.24 + 0.10 * mz + 0.08 * wy) * (0.45 + 0.55 * ao) + sun * 0.56
-    // Highlight toward the half vector between light and camera.
+    let diff = std.f32.max(wx * LX + wy * LY + mz * LZ, 0.0)
+    let sun: f32 = if diff > 0.0 { diff * m.soft(x + mx * 0.03, y + my * 0.03, z + mz * 0.03, ca, sa, 9.0) } else { 0.0 }
+    // Creases and the foot of walls gather shade.
+    let ao = 0.35 + 0.65 * std.f32.clamp(m.dist(x + mx * 0.12, y + my * 0.12, z + mz * 0.12) / 0.12, 0.0, 1.0)
+    let ground = if z < 0.2 && mz < 0.7 { 0.72 + z * 1.4 } else { 1.0 }
+    let sky = (0.40 + 0.16 * mz + 0.06 * wy) * ao * ground
+    let key = sun * 0.80
     let spec = std.f32.max(wx * 0.198 + wy * 0.586 + mz * 0.786, 0.0)
-    lum += if spec > 0.965 { 0.16 } else { 0.0 }
-    if emissive(mat) { lum = 0.62 + 0.38 * std.f32.max(mz, 0.5 * wy) }
-    let s = std.f32.clamp(lum, 0.0, 0.99) * 7.4 + 0.55
-    // Buildings and scenery are big enough to show what they are made of; creatures stay clean.
-    let grain: f32 = if emissive(mat) { 0.0 } else if m.zoom > 1.05 { weave(mat, x / m.zoom, y / m.zoom, z / m.zoom) } else { texture(mat, x, y, z, mx, my, mz) }
-    let lo: f32 = if s > 1.6 { 1.0 } else { 0.0 }
-    gfx.col(mat, std.f32.clamp(s + grain + (gfx.bayer(i, j).to_f32() - 7.5) / 22.0, lo, 7.9).to_i32())
+    let small = m.zoom > 1.05
+    let none: f32 = 0.0
+    let (grain, hue) = if small { (weave(mat, x / m.zoom, y / m.zoom, z / m.zoom), none) } else { texture(mat, x, y, z, mx, my, mz) }
+    let tex = 1.0 + grain * 0.15
+    if mat == gfx.R_TEAM {
+        // Brightness only: 128 is the plain team colour.
+        let l = (sky + key) * tex * 150.0 + (if spec > 0.97 { 30.0 } else { 0.0 })
+        return 0x01000000 | std.f32.clamp(l, 8.0, 255.0).to_u32()
+    }
+    let (ar, ag, ab) = albedo(mat)
+    if emissive(mat) {
+        let glow = 0.85 + 0.3 * std.f32.max(mz, 0.4 * wy)
+        return gfx.pack(ar * glow * 255.0, ag * glow * 255.0, ab * glow * 255.0) & 0x00ffffff
+    }
+    // Warm sun, cool sky. Polished metal and glazed tile catch a highlight.
+    let shine: f32 = if (mat == 2 || mat == 12 || mat == 5 || mat == 17) && spec > 0.95 { (spec - 0.95) * 9.0 } else { 0.0 }
+    let r = ar * tex * (1.0 + hue * 0.07) * (sky * 0.84 + key * 1.06) + shine
+    let g = ag * tex * (sky * 0.92 + key * 1.0) + shine
+    let b = ab * tex * (1.0 - hue * 0.07) * (sky * 1.08 + key * 0.86) + shine
+    gfx.pack(r * 255.0, g * 255.0, b * 255.0) & 0x00ffffff
 }
 
 @overflow(wrap)
@@ -350,7 +392,13 @@ fn cell(v: f32) -> i32 { std.f32.floor(v).to_i32() }
 
 /// What a surface is made of, as a change in shade: tile rows, planks, courses of stone, panel seams, leaves.
 /// `x, y, z` is the point and `nx, ny, nz` the normal, both in model space.
-fn texture(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> f32 {
+fn texture(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> (f32, f32) {
+    // Every stone, tile and board has its own slight tint.
+    let hue = (hash3(cell((if std.f32.abs(nx) > std.f32.abs(ny) { y } else { x }) * 5.0), cell(z * 7.0), cell((x + y) * 2.5)) - 0.5) * 2.0
+    (grain(mat, x, y, z, nx, ny, nz), hue)
+}
+
+fn grain(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> f32 {
     let flat = nz > 0.8
     // The coordinate that runs along a wall.
     let h = if std.f32.abs(nx) > std.f32.abs(ny) { y } else { x }
@@ -408,11 +456,20 @@ fn texture(mat: i32, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32) -> f32 {
             d
         }
         14 | 31 => {
-            // Foliage: clumps of leaves, lit from above, with dark gaps.
-            let c = hash3(cell(x * 8.0 + z * 3.0), cell(y * 8.0 - z * 3.0), cell(z * 7.0))
-            let f = hash3(cell(x * 33.0), cell(y * 33.0), cell(z * 33.0))
-            (c - 0.5) * 2.2 + (f - 0.5) * 0.9 + (if c < 0.1 { -1.2 } else { 0.0 }) + nz * 0.4
+            // Foliage: small leaf clusters, lit from above, with deep gaps between them.
+            let c = hash3(cell(x * 13.0 + z * 4.0), cell(y * 13.0 - z * 4.0), cell(z * 11.0))
+            let f = hash3(cell(x * 40.0), cell(y * 40.0), cell(z * 40.0))
+            (c - 0.5) * 3.4 + (f - 0.5) * 1.6 + (if c < 0.16 { -2.4 } else { 0.0 }) + nz * 1.0 - 0.6
         }
+        12 => {
+            // Glazed tiles on domes and trims: a diamond net with a darker joint and the odd pale tile.
+            let u = (h + z) * 9.0
+            let v = (h - z) * 9.0
+            let d = (hash3(cell(u), cell(v), 21) - 0.5) * 1.6
+            if fract(u) < 0.14 || fract(v) < 0.14 { d -= 1.5 }
+            d
+        }
+        5 => (if fract(z * 14.0) < 0.2 { -1.0 } else { 0.0 }) + (hash3(cell(h * 20.0), cell(z * 14.0), 22) - 0.5) * 0.6
         3 => (hash3(cell(h * 6.0), cell(z * 6.0), 10) - 0.5) * 0.6
         19 => (hash3(cell(h * 14.0), cell(z * 14.0), 12) - 0.5) * 0.8
         9 | 10 | 11 | 21 => {
@@ -448,42 +505,14 @@ fn weave(mat: i32, x: f32, y: f32, z: f32) -> f32 {
     }
 }
 
-fn Model.sunlit(m: Model, x: f32, y: f32, z: f32, lx: f32, ly: f32) -> bool {
-    let t: f32 = 0.04
-    for _ in 0..18 {
-        let d = m.dist(x + lx * t, y + ly * t, z + LZ * t)
-        if d < 0.006 { return false }
-        t += std.f32.max(d, 0.03)
-        if t > 3.0 { return true }
-    }
-    true
-}
-
-/// Dark contour around the silhouette and softer lines where depth jumps.
-fn outline(mut buf: Vec<u8>, depth: Vec<f32>, w: i32, h: i32) {
-    let src = buf.clone()
-    for j in 1i32..h - 1 {
-        for i in 1i32..w - 1 {
-            let at = (j * w + i).to_u64()
-            let wu = w.to_u64()
-            let near = std.f32.max(std.f32.max(depth[at - 1], depth[at + 1]), std.f32.max(depth[at - wu], depth[at + wu]))
-            if src[at] > gfx.SHADOW {
-                if near > depth[at] + 0.42 { buf[at] = gfx.darker(src[at], 2) }
-            } else if near > -1.0 {
-                buf[at] = gfx.col(gfx.R_IRON, 0)
-            }
-        }
-    }
-}
-
-fn Atlas.store(mut a: Atlas, buf: Vec<u8>, w: i32, h: i32, ox: i32, oy: i32) -> i32 {
+fn Atlas.store(mut a: Atlas, buf: Vec<u32>, w: i32, h: i32, ox: i32, oy: i32) -> i32 {
     let x0 = w
     let y0 = h
     let x1: i32 = 0
     let y1: i32 = 0
     for j in 0i32..h {
         for i in 0i32..w {
-            if buf[(j * w + i).to_u64()] != 0 {
+            if buf[(j * w + i).to_u64()] >> 24 != 0 {
                 x0 = std.num.min(x0, i)
                 x1 = std.num.max(x1, i + 1)
                 y0 = std.num.min(y0, j)

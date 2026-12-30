@@ -159,8 +159,8 @@ fn App.draw_help(mut a: App) {
     let keys: [(str, str); 16] = [
         ("Linksklick", "auswählen, Rahmen ziehen"), ("Doppelklick", "alle gleichen im Bild"), ("Umschalt", "zur Auswahl hinzufügen"),
         ("Rechtsklick", "gehen, angreifen, sammeln, jagen"), ("auf Gebäude", "bauen, reparieren, abliefern"), ("A + Klick", "Angriff mit Vorrücken"), ("S / D / F", "Halt, Stellung, Patrouille"),
-        ("Q bis G", "Felder der Befehlskarte"), ("Mauer", "mit gedrückter Taste ziehen"), ("Umsch. + 1–9", "Gruppe bilden"), ("1–9", "Gruppe wählen, doppelt: hinspringen"),
-        ("Pfeile, Rand", "Karte bewegen"), ("Mitteltaste", "Karte ziehen"), ("Leertaste, Entf", "zum Angriff / abreißen"), ("B / Tab", "Zentrum / untätiger Siedler"), ("Esc, P / M", "Pause / Ton"),
+        ("Q bis G", "Felder der Befehlskarte"), ("Mauer / Entf", "ziehen / abbrechen, abreißen"), ("Umsch. + 1–9", "Gruppe bilden"), ("1–9", "Gruppe wählen, doppelt: hinspringen"),
+        ("Pfeile, Rand", "Karte bewegen"), ("Mitteltaste", "Karte ziehen"), ("Leertaste", "zum letzten Angriff"), ("B / Tab", "Zentrum / untätiger Siedler"), ("Esc, P / M", "Pause / Ton"),
     ]
     a.fb.rect(332, 40, 1, 268, gfx.col(gfx.R_BONE, 2))
     for k in 0..keys.len() {
@@ -231,7 +231,7 @@ fn App.draw_ground_load(mut a: App) {
     for j in 0i32..80 {
         let gy = j * 16 * gfx.K
         if gy >= a.ground_row { break }
-        for i in 0i32..160 { a.fb.dot(240 + i, 150 + j, a.ground[(gy * GW * gfx.K + i * 16 * gfx.K).to_u64()]) }
+        for i in 0i32..160 { a.fb.put(240 + i, 150 + j, a.ground[(gy * GW * gfx.K + i * 16 * gfx.K).to_u64()]) }
     }
     let _ = a.fb.text_wrap(rules.map_text(a.map), 212, 120, 216, ink(5))
     a.fb.text_mid("Die Fähre setzt auf ...", 320, 244, ink(4))
@@ -263,7 +263,7 @@ fn App.draw_end(mut a: App) {
     let s = a.w.tick / rules.TPS
     let _ = a.fb.text("Dauer ${s / 60} min ${s % 60} s", 354, y, ink(4))
     y += 18
-    let cols: [(str, i32); 4] = [("Zeit.", 488), ("Truppen", 530), ("Siege", 568), ("Verl.", 612)]
+    let cols: [(str, i32); 4] = [("Alter", 480), ("Truppen", 528), ("Absch.", 570), ("Verl.", 612)]
     for k in 0..4 { let (h, cx) = cols[k]; a.fb.text_right(h, cx, y, ink(4)) }
     // Falling early leaves several rivals, and none of them has won yet.
     let standing: i32 = 0
@@ -274,9 +274,9 @@ fn App.draw_end(mut a: App) {
         a.fb.rect(352, ry - 3, 262, 15, gfx.col(gfx.R_PANEL, if standing == 1 && a.w.winner == p.to_i32() { 4 } else { 1 }))
         a.fb.rect(354, ry, 8, 8, gfx.col(gfx.R_PLAYER + p.to_i32(), 5))
         let _ = a.fb.text(if p == 0 { "Du" } else { rival(p.to_i32(), q.civ) }, 368, ry, ink(7))
-        a.fb.text_right("${q.age + 1}", 488, ry, ink(6))
-        a.fb.text_right("${q.trained}", 530, ry, ink(6))
-        a.fb.text_right("${q.kills}", 568, ry, ink(6))
+        a.fb.text_right("${q.age + 1}", 480, ry, ink(6))
+        a.fb.text_right("${q.trained}", 528, ry, ink(6))
+        a.fb.text_right("${q.kills}", 570, ry, ink(6))
         a.fb.text_right("${q.losses}", 612, ry, ink(6))
     }
     if a.button(354, 276, 124, 24, "Noch einmal", true) { a.screen = S_SETUP }

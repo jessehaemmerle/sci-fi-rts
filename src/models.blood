@@ -232,8 +232,11 @@ fn unit(kind: i32, s: f32) -> Model {
 
 /// A walled house: stone footing, plaster walls with corner timbers, gabled roof with its ridge along x.
 fn hall(mut m: Model, x: f32, y: f32, hx: f32, hy: f32, wall: f32, roof: f32, walls: i32, top: i32) {
-    m.box(STONE, x, y, 0.07, hx + 0.03, hy + 0.03, 0.07, 0.01)
+    // A stone footing, the walls, and a painted band in the owner's colour under the eaves.
+    m.box(STONE, x, y, 0.09, hx + 0.035, hy + 0.035, 0.09, 0.0)
     m.box(walls, x, y, 0.12 + wall * 0.5, hx, hy, wall * 0.5, 0.0)
+    m.box(TEAM, x, y, 0.07 + wall, hx + 0.008, hy + 0.008, 0.028, 0.0)
+    m.box(GOLD, x, y, 0.036 + wall, hx + 0.01, hy + 0.01, 0.006, 0.0)
     m.box(WOOD, x + hx, y + hy, 0.12 + wall * 0.5, 0.03, 0.03, wall * 0.5, 0.0)
     m.box(WOOD, x + hx, y - hy, 0.12 + wall * 0.5, 0.03, 0.03, wall * 0.5, 0.0)
     m.box(WOOD, x - hx, y + hy, 0.12 + wall * 0.5, 0.03, 0.03, wall * 0.5, 0.0)
@@ -347,7 +350,7 @@ fn crenels(mut m: Model, mat: i32, x: f32, y: f32, half: f32, z: f32, n: i32) {
 
 fn building(role: i32) -> Model {
     let size = rules.def(rules.building(role)).size
-    let tall: i32 = match role { 0 => 72, 14 => 76, 11 => 52, 5 => 4, 12 => 22, 13 => 36, 1 | 3 | 4 => 34, 2 => 44, _ => 50 }
+    let tall: i32 = match role { 0 => 72, 14 => 84, 11 => 52, 5 => 4, 12 => 22, 13 => 36, 1 | 3 | 4 => 34, 2 => 44, _ => 50 }
     let m = Model.new(16 * size + 12, tall + 8 * size + 2, 8 * size + 8)
     match role {
         0 => {
@@ -724,16 +727,24 @@ fn building(role: i32) -> Model {
                 let tx: f32 = if k < 2 { 1.5 } else { -1.5 }
                 let ty: f32 = if k % 2 == 0 { 1.5 } else { -1.5 }
                 m.cyl(STONE, tx, ty, 0.75, 0.36, 0.75)
-                m.cyl(PLASTER, tx, ty, 1.5, 0.4, 0.05)
-                m.cone(ROOF, tx, ty, 1.55, tx, ty, 2.1, 0.4, 0.02)
+                m.cyl(TEAM, tx, ty, 1.36, 0.375, 0.04)
+                m.cyl(PLASTER, tx, ty, 1.5, 0.42, 0.05)
+                for c in 0i32..8 { let g = c.to_f32() * 0.7854; m.box(STONE, tx + std.f32.cos(g) * 0.38, ty + std.f32.sin(g) * 0.38, 1.6, 0.045, 0.045, 0.05, 0.0) }
+                m.ell(TEAL, tx, ty, 1.56, 0.3, 0.3, 0.36)
+                m.cyl(GOLD, tx, ty, 1.93, 0.035, 0.05)
             }
             m.box(STONE, -0.2, -0.2, 1.3, 0.75, 0.75, 0.8, 0.0)
             m.box(PLASTER, -0.2, -0.2, 1.72, 0.76, 0.76, 0.2, 0.0)
             m.box(WOOD, -0.2, -0.2, 1.5, 0.77, 0.77, 0.025, 0.0)
             m.box(STONE, -0.2, -0.2, 2.1, 0.8, 0.8, 0.04, 0.0)
             crenels(mut m, STONE, -0.2, -0.2, 0.8, 2.2, 5)
-            m.spire(ROOF, -0.2, -0.2, 2.14, 0.6, 0.7)
-            banner(mut m, -0.2, -0.2, 2.8, 0.6)
+            m.cyl(PLASTER, -0.2, -0.2, 2.24, 0.56, 0.1)
+            m.ring(TEAM, -0.2, -0.2, 2.34, 0.56, 0.03)
+            m.ell(TEAL, -0.2, -0.2, 2.34, 0.52, 0.52, 0.5)
+            m.cyl(GOLD, -0.2, -0.2, 2.86, 0.05, 0.06)
+            banner(mut m, -0.2, -0.2, 2.9, 0.5)
+            m.box(TEAM, 1.505, 0.0, 0.9, 0.012, 1.14, 0.03, 0.0)
+            m.box(TEAM, 0.0, 1.505, 0.9, 1.14, 0.012, 0.03, 0.0)
             m.box(IRON, 1.5, 0.0, 0.42, 0.012, 0.3, 0.36, 0.0)
             m.box(TEAM, 1.51, 0.0, 0.4, 0.012, 0.24, 0.32, 0.0)
             m.box(TEAM, 0.56, -0.2, 1.5, 0.012, 0.2, 0.3, 0.0)
@@ -877,7 +888,7 @@ fn scenery(kind: i32, look: i32) -> Model {
             }
             m.ell(LEAF, -0.08, 0.12, h + 0.66, 0.2, 0.2, 0.14)
             m.ell(LEAF, 0.12, 0.26, h + 0.5, 0.16, 0.16, 0.12)
-            if look == 2 { m.ell(TEAL, -0.02, 0.06, h + 0.74, 0.14, 0.14, 0.11); m.ell(TEAL, 0.2, 0.2, h + 0.52, 0.09, 0.09, 0.08) }
+            if look == 2 { m.ell(LEAF, -0.02, 0.06, h + 0.74, 0.14, 0.14, 0.11); m.ell(DRY, 0.2, 0.2, h + 0.52, 0.09, 0.09, 0.08) }
             if look == 1 { for k in 0i32..7 { let g = k.to_f32() * 0.95; m.ell(GOLD, 0.36 * std.f32.cos(g), 0.36 * std.f32.sin(g), h + 0.22 + 0.09 * (k % 3).to_f32(), 0.032, 0.032, 0.032) } }
             m
         }

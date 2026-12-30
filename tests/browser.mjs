@@ -86,6 +86,7 @@ const click = (page, x, y, o) => page.mouse.click(x * 2 + 1, y * 2 + 1, o);
 // 2. A staged colony: a wall drawn with the mouse, then a battle fought until the report appears.
 {
   const page = await open("target/demo.html");
+  await page.mouse.move(640, 300);
   await page.keyboard.press("Enter");
   await screen(page, 2);
   await page.keyboard.press("Enter");

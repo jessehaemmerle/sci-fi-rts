@@ -2,7 +2,7 @@
 
 Ein isometrisches Retro-Echtzeitstrategiespiel im Stil von Age of Empires für den Browser, geschrieben in [Blood](https://blood-lang.org).
 
-![Schlacht](docs/bilder/schlacht.png)
+![Siedlung](docs/bilder/schlacht.png)
 
 **Spielen:** [`dist/ichor.html`](dist/ichor.html) herunterladen und im Browser öffnen. Eine Datei, keine Installation, kein Netz.
 
@@ -48,7 +48,7 @@ Auf dem Handy: tippen wählt aus, lange drücken gibt Befehle, zwei Finger beweg
 Simulation, Grafik, Oberfläche, Computergegner und Klang sind vollständig in Blood geschrieben. JavaScript reicht nur Eingaben,
 Bild und Ton durch ([`web/index.html`](web/index.html)). Es gibt keine Bild- oder Tondateien:
 
-- **Bild:** 640×360 Pixel, 256 Farben. Die Figuren sind kleine 3D-Modelle, die beim Start zu Sprites gerendert werden.
+- **Bild:** 1280×720 in Echtfarben. Gebäude, Figuren und Bäume sind kleine 3D-Modelle, die beim Start mit weichen Schatten zu Sprites gerendert werden; der Boden wird je Karte gemalt.
 - **Ton:** Effekte, Stimmen und Musik entstehen Abtastwert für Abtastwert.
 - **Simulation:** fester Takt von 30 Schritten pro Sekunde, aus Startwert und Befehlen reproduzierbar.
 

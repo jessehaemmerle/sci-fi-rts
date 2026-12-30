@@ -19,6 +19,7 @@ fn App.draw_world(mut a: App) {
     }
     a.cam_x = std.f32.floor(a.cam_x)
     a.cam_y = std.f32.floor(a.cam_y)
+    a.pave_new()
     a.copy_ground()
     a.remember()
     a.draw_marks()
@@ -43,11 +44,11 @@ fn App.copy_ground(mut a: App) {
         let gy = y - TOP * k + oy
         let to = (y * gfx.PW).to_u64()
         if gy < 0 || gy >= GH * k {
-            for x in 0..wide { a.fb.px[to + x] = 0 }
+            for x in 0..wide { a.fb.px[to + x] = 0xff000000 }
             continue
         }
         let from = (gy * gw + ox).to_u64()
-        let _ = std.slice.copy_bytes(mut a.fb.px[to..to + wide], ground[from..from + wide])
+        let _ = std.slice.copy_from<u32>(mut a.fb.px[to..to + wide], ground[from..from + wide])
     }
     a.ground = move ground
 }
@@ -349,8 +350,9 @@ fn App.draw_fog(mut a: App) {
                 let r = v10 * (8 - j) + v11 * j
                 let row = ((y * 2 + j) * gfx.PW + c * 8).to_u64()
                 for i in 0i32..8 {
-                    let n = ((l * (8 - i) + r * i) / 64 + gfx.bayer(c * 8 + i, y * 2 + j)) / 16
-                    if n > 0 { let p = row + i.to_u64(); a.fb.px[p] = gfx.darker(a.fb.px[p], n) }
+                    // 0 leaves the pixel, 112 and more blacks it out.
+                    let n = (l * (8 - i) + r * i) / 64
+                    if n > 0 { let p = row + i.to_u64(); a.fb.px[p] = gfx.scale(a.fb.px[p], (std.num.max(112 - n, 0) * 256 / 112).to_u32()) }
                 }
             }
         }

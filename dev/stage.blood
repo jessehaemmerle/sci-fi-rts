@@ -43,12 +43,14 @@ pub fn App.stage(mut a: App, scene: i32) {
     for k in 0i32..22 {
         let kind = 1 + k % 10
         if !rules.trains(a.w.players[0].civ, kind) { continue }
-        let _ = a.w.spawn(kind, 0, x + sx * (9.0 + (k % 5).to_f32() * 0.8), y + sy * (9.0 + (k / 5).to_f32() * 0.8))
+        let (fx, fy) = a.w.nearest_free(x + sx * (9.0 + (k % 5).to_f32() * 0.8), y + sy * (9.0 + (k / 5).to_f32() * 0.8))
+        let _ = a.w.spawn(kind, 0, fx.to_f32() + 0.5, fy.to_f32() + 0.5)
     }
     for k in 0i32..22 {
         let kind = 1 + k % 10
         if !rules.trains(a.w.players[1].civ, kind) { continue }
-        let r = a.w.spawn(kind, 1, x + sx * (16.0 + (k % 5).to_f32() * 0.8), y + sy * (16.0 + (k / 5).to_f32() * 0.8))
+        let (gx, gy) = a.w.nearest_free(x + sx * (16.0 + (k % 5).to_f32() * 0.8), y + sy * (16.0 + (k / 5).to_f32() * 0.8))
+        let r = a.w.spawn(kind, 1, gx.to_f32() + 0.5, gy.to_f32() + 0.5)
         a.w.order_move([r], sim.O_AMOVE, x + sx * 9.0, y + sy * 9.0)
     }
     a.look_at(x + sx * 11.0, y + sy * 11.0)

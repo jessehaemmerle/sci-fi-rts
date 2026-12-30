@@ -8,7 +8,7 @@ fn ready() -> App {
     for s in 0..a.spr.len() { a.spr[s] = 0 }
     // One tiny sprite stands in for all of them.
     a.at.sprites.push(gfx.Sprite { w: 1, h: 1, ox: 0, oy: 0, off: 0 })
-    a.at.px.push(40)
+    a.at.px.push(0xff808080u32)
     a
 }
 
@@ -60,7 +60,7 @@ test "every screen draws, for every people and map" {
     let a = ready()
     for s in [S_TITLE, S_SETUP, S_HELP, S_CODEX, S_END, S_PLAY] {
         a.screen = s
-        a.ground = Vec.filled<u8>((GW * GH * gfx.K * gfx.K).to_u64(), 70u8)
+        a.ground = Vec.filled<u32>((GW * GH * gfx.K * gfx.K).to_u64(), 0xff406020u32)
         a.frame(16.0)
         a.frame(16.0)
         assert a.screen == s || s == S_PLAY
