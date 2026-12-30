@@ -139,13 +139,17 @@ pub fn World.set_rally(mut w: World, r: u32, x: f32, y: f32) {
 pub fn World.can_place(w: World, kind: i32, x: i32, y: i32) -> bool {
     let s = rules.def(kind).size
     for ty in y..y + s { for tx in x..x + s { if !inside(tx, ty) || w.tiles[at(tx, ty)] != T_FREE { return false } } }
-    // Foundations nobody has started on leave the ground free, but the plot is taken.
+    !w.staked(x, y, x + s, y + s)
+}
+
+/// Whether a foundation nobody has started on lies in a rectangle: its ground is still free, but the plot is taken.
+pub fn World.staked(w: World, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
     for e in w.ents {
         if !e.live || e.done || !rules.is_building(e.kind) { continue }
         let r = e.rect()
-        if x < r.2 && x + s > r.0 && y < r.3 && y + s > r.1 { return false }
+        if x0 < r.2 && x1 > r.0 && y0 < r.3 && y1 > r.1 { return true }
     }
-    true
+    false
 }
 
 // ── Prices ───────────────────────────────────────────────────────────────

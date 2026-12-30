@@ -326,6 +326,8 @@ fn ring_at(r: i32, k: i32) -> (i32, i32) {
 fn World.roomy(w: World, kind: i32, x: i32, y: i32, s: i32) -> bool {
     if !w.can_place(kind, x, y) { return false }
     let field = rules.building_role(kind) == rules.B_FARM
+    // The walkway must stay clear of plots that are only staked out, or the colony walls itself in.
+    if !field && w.staked(x - 1, y - 1, x + s + 1, y + s + 1) { return false }
     for ty in y - 1..y + s + 1 { for tx in x - 1..x + s + 1 { if !w.free(tx, ty) && !field { return false } } }
     for ty in std.num.max(y - 2, 0)..std.num.min(y + s + 2, N) {
         for tx in std.num.max(x - 2, 0)..std.num.min(x + s + 2, N) {
@@ -418,6 +420,7 @@ fn World.think_war(mut w: World, p: u64, c: Census) {
         if w.tick > first && c.force >= need + stay {
             w.players[p].attacking = true
             w.players[p].launched = need
+            w.players[p].wave_at = w.tick
             w.players[p].wave += 1
             w.players[p].foe = w.pick_foe(p)
             let sent: i32 = 0
@@ -440,6 +443,12 @@ fn World.think_war(mut w: World, p: u64, c: Census) {
             if w.ents[i].raid { w.send(i, O_MOVE, mx, my); w.ents[i].raid = false }
         }
         return
+    }
+    // A wave that is still out after two and a half minutes gets everyone who stayed behind.
+    if w.players[p].attacking && w.tick - w.players[p].wave_at > 150 * rules.TPS {
+        w.players[p].wave_at = w.tick
+        w.players[p].launched = c.force
+        for r in c.army { if w.find(r) is .Some(i) { if !w.ents[i].raid { w.ents[i].raid = true; w.ents[i].order = O_IDLE } } }
     }
     let foe = w.players[p].foe
     if w.players[p].attacking && (foe < 0 || !w.players[foe.to_u64()].alive) { w.players[p].foe = w.pick_foe(p); return }
