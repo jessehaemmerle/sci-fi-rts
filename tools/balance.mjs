@@ -11,7 +11,7 @@ function duel(seed, map, a, b, level) {
   e.__wasm_call_ctors?.();
   const n = 16 * 2 * 45, p = e.blood_alloc(n * 4, 16) >>> 0;
   const r = e.ic_duel(seed, map, a, b, level, 30, p, n);
-  return { seed, map, level, f: [a, b], win: r < 0 ? -1 : [a, b][Math.floor(r / 100000)] ?? 4, min: r < 0 ? 30 : (r % 100000) / 1800, rows: [...new Int32Array(e.memory.buffer, p, n)] };
+  return { seed, map, level, f: [a, b], win: r < 0 ? -1 : [a, b][Math.floor(r / 1000000)] ?? 4, min: r < 0 ? 30 : (r % 1000000) / 1800, rows: [...new Int32Array(e.memory.buffer, p, n)] };
 }
 if (isMainThread) {
   const t = process.argv.indexOf('--trace');

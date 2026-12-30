@@ -854,8 +854,10 @@ fn World.judge(mut w: World) {
     for p in 0..w.players.len() {
         if !w.players[p].alive { continue }
         let owner = p.to_i32()
+        // A finished building keeps a people alive; a mere site only while a settler is left to build it.
         let standing = false
-        for e in w.ents { if e.live && e.owner == owner && rules.is_building(e.kind) && !rules.is_wall(e.kind) { standing = true } }
+        let hands = w.count(owner, rules.U_WORKER, true) > 0
+        for e in w.ents { if e.live && e.owner == owner && rules.is_building(e.kind) && !rules.is_wall(e.kind) && (e.done || hands) { standing = true } }
         if standing { left += 1; last = owner; continue }
         w.players[p].alive = false
         w.emit(Ev { what: .Defeated, x: w.players[p].home_x, y: w.players[p].home_y, owner })

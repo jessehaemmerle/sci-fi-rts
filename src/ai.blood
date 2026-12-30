@@ -260,7 +260,13 @@ fn World.think_grow(mut w: World, p: u64, c: Census) -> [i32; 4] {
         let cost = w.price(owner, rules.building(role))
         if w.afford(owner, cost) != OK { return cost }
         if w.site_for(p, role) is .Some(s) {
-            if w.builder(owner, s.0.to_f32(), s.1.to_f32()) is .Some(b) { let _ = w.build(owner, [b], role, s.0, s.1) }
+            let .Some(b) = w.builder(owner, s.0.to_f32(), s.1.to_f32()) else { return none }
+            // Only where the builder can walk to.
+            let .Some(i) = w.find(b) else { return none }
+            let size = rules.def(rules.building(role)).size
+            let way: Vec<i32> = []
+            w.walker = owner
+            if w.route(w.ents[i].x.to_i32(), w.ents[i].y.to_i32(), (s.0, s.1, s.0 + size, s.1 + size), 1, mut way) { let _ = w.build(owner, [b], role, s.0, s.1) }
             return none
         }
     }
@@ -400,9 +406,9 @@ fn World.think_war(mut w: World, p: u64, c: Census) {
     let foe_force: i32 = if foe_now >= 0 { w.census(foe_now).force } else { 0 }
     let need: i32 = if foe_now >= 0 && w.tick > first { std.num.min(need, foe_force * 3 / 2 + 6) } else { need }
     // With crushing numbers everyone marches.
-    // After forty minutes any edge will do: matches must end.
-    let late = w.tick > 40 * 60 * rules.TPS
-    let crush = foe_now >= 0 && w.tick > first && (c.force >= foe_force * 2 + 8 || late && c.force >= foe_force + 4)
+    // Late in the match waiting is over: whoever is not clearly weaker marches with everything.
+    let late = w.tick > 36 * 60 * rules.TPS
+    let crush = foe_now >= 0 && w.tick > first && (c.force >= foe_force * 2 + 8 || late && c.force >= 10 && c.force * 4 >= foe_force * 3)
     let need: i32 = if crush { c.force } else { need }
     let stay: i32 = if crush || last_stand { 0 } else { 4 + level * 2 }
     let raiders: i32 = 0

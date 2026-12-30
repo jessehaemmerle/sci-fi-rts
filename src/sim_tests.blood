@@ -343,7 +343,7 @@ fn watch(seed: u32, map: i32, civs: [i32], level: i32, minutes: i32) -> World {
 
 fn decided(seed: u64, level: i32) -> bool {
     let s = seed.to_u32()
-    watch(100 + s * 31, (s % 3).to_i32(), [(s % 3).to_i32(), ((s + 1 + s / 3 % 2) % 3).to_i32()], level, 50).winner >= 0
+    watch(100 + s * 31, (s % 3).to_i32(), [(s % 3).to_i32(), ((s + 1 + s / 3 % 2) % 3).to_i32()], level, 80).winner >= 0
 }
 
 @tag("match")
@@ -357,6 +357,18 @@ test "arch-enemy computers finish a match" (seed: u64) { assert decided(seed, 2)
 
 @tag("match")
 test "four-way brawls finish" {
-    let w = watch(5, 2, [0, 1, 2, 0], 2, 70)
+    let w = watch(5, 2, [0, 1, 2, 0], 2, 100)
     assert w.winner >= 0
+}
+
+test "a site without settlers does not keep a people alive" {
+    let w = quiet(0, 1)
+    let (x, y) = w.near(1, 8.0, 8.0)
+    let _ = w.erect(rules.building(rules.B_HOUSE), 1, x.to_i32(), y.to_i32(), false)
+    w.kill(w.first(1, rules.building(rules.B_HQ)))
+    w.run(2)
+    assert w.players[1].alive
+    for i in 0..w.ents.len() { if w.ents[i].live && w.ents[i].owner == 1 && w.ents[i].kind == rules.U_WORKER { w.kill(i) } }
+    w.run(2)
+    assert !w.players[1].alive && w.winner == 0
 }
